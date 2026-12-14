@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+supabase/.temp/
+supabase/.branches/
+*.pem
+*.key
+
+respaldo_codigo_*/
+
+# Proteccion de credenciales
+.env
+
+# Dependencias y compilaciones
+node_modules/
+dist/
+

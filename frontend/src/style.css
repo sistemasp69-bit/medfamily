@@ -1,0 +1,1562 @@
+
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap");
+
+/* ============================================
+   MEDFAMILY - DISEÑO PROFESIONAL
+   Dashboard moderno, sidebar y autenticación
+============================================ */
+
+/* 1. CONFIGURACIÓN GENERAL */
+
+:root {
+  font-family: "DM Sans", system-ui, sans-serif;
+  color: #203047;
+  background: #f5f7fb;
+  font-synthesis: none;
+
+  --navy: #102b40;
+  --primary: #0a829c;
+  --teal: #17b8ab;
+  --background: #f4f7fa;
+  --surface: #ffffff;
+  --text: #203047;
+  --muted: #8195a7;
+  --border: #e3ebf2;
+  --radius: 18px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    transform 0.18s ease,
+    border-color 0.18s ease;
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #8ad9ee;
+  outline-offset: 3px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-family: "Manrope", system-ui, sans-serif;
+}
+
+input,
+select {
+  width: 100%;
+  min-width: 0;
+  background: #ffffff;
+  color: #263b50;
+  border: 1px solid #dce4ed;
+  border-radius: 12px;
+  padding: 13px 14px;
+  outline: none;
+}
+
+input:focus,
+select:focus {
+  border-color: #159ab1;
+  box-shadow: 0 0 0 4px #14a5b415;
+}
+
+label {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #42566b;
+  margin: 17px 0 0;
+}
+
+label input,
+label select {
+  display: block;
+  margin-top: 8px;
+}
+
+/* ============================================
+   2. PANTALLA DE AUTENTICACIÓN
+============================================ */
+
+.mf-auth-layout {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns:
+    minmax(360px, 1.05fr)
+    minmax(360px, 1fr);
+}
+
+.mf-auth-aside {
+  background:
+    radial-gradient(
+      circle at 82% 14%,
+      #186f8b 0,
+      transparent 40%
+    ),
+    linear-gradient(
+      145deg,
+      #071e35,
+      #0d344d 65%,
+      #075a62
+    );
+
+  padding: 48px clamp(36px, 6vw, 100px);
+  color: white;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  position: relative;
+  overflow: hidden;
+}
+
+.mf-auth-aside::after {
+  content: "";
+  position: absolute;
+  width: 460px;
+  height: 460px;
+  border: 1px solid #ffffff19;
+  border-radius: 50%;
+  right: -180px;
+  bottom: 0;
+  box-shadow:
+    0 0 0 65px #ffffff08,
+    0 0 0 140px #ffffff05;
+  pointer-events: none;
+}
+
+.mf-auth-brand,
+.mf-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: "Manrope", sans-serif;
+  font-size: 23px;
+  letter-spacing: -1px;
+}
+
+.mf-auth-brand b span,
+.mf-logo b span {
+  color: #56e1d4;
+}
+
+.mf-mark {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 13px;
+  background: #17a5ac;
+  color: white;
+  font-size: 25px;
+  box-shadow: 0 9px 22px #0002;
+}
+
+.mf-auth-message {
+  margin: auto 0;
+  position: relative;
+  z-index: 1;
+}
+
+.mf-kicker {
+  display: block;
+  color: #0c829e;
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 1.7px;
+}
+
+.mf-kicker.light {
+  color: #7ce0db;
+}
+
+.mf-auth-message h1 {
+  font-size: clamp(36px, 4.2vw, 66px);
+  line-height: 1.13;
+  letter-spacing: -2.5px;
+  margin: 24px 0;
+}
+
+.mf-auth-message em {
+  font-style: normal;
+  color: #6be3ce;
+}
+
+.mf-auth-message p {
+  font-size: 17px;
+  max-width: 520px;
+  line-height: 1.85;
+  color: #b5d5df;
+}
+
+.mf-auth-benefits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 32px;
+}
+
+.mf-auth-benefits span {
+  background: #ffffff12;
+  border: 1px solid #ffffff25;
+  border-radius: 30px;
+  padding: 10px 13px;
+  font-size: 12px;
+  color: #e0f7f7;
+}
+
+.mf-auth-bottom {
+  position: relative;
+  z-index: 1;
+  color: #9ec3cf;
+  font-size: 12px;
+}
+
+.mf-auth-main {
+  display: grid;
+  place-items: center;
+  padding: 50px 6vw;
+}
+
+.mf-auth-box {
+  max-width: 460px;
+  width: 100%;
+  background: white;
+  border: 1px solid #e9eef3;
+  box-shadow: 0 25px 75px #142e4912;
+  border-radius: 28px;
+  padding: clamp(26px, 4vw, 45px);
+}
+
+.mf-auth-chip {
+  display: inline-block;
+  background: #e8f9f6;
+  color: #087e83;
+  padding: 9px 13px;
+  border-radius: 50px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.mf-auth-box h2 {
+  font-size: 33px;
+  letter-spacing: -1.3px;
+  margin: 22px 0 10px;
+}
+
+.mf-auth-box > p {
+  color: #718398;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.mf-primary {
+  border: 0;
+  background: #0a829c;
+  color: white;
+  padding: 13px 19px;
+  border-radius: 12px;
+  font-weight: 800;
+  box-shadow: 0 7px 15px #0a829c24;
+}
+
+.mf-primary:hover:not(:disabled) {
+  background: #066c87;
+}
+
+.mf-auth-box form .mf-primary,
+.mf-auth-box > .mf-primary {
+  width: 100%;
+  margin-top: 25px;
+}
+
+.mf-auth-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.mf-auth-links button,
+.mf-text-btn {
+  background: none;
+  border: 0;
+  color: #087f97;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 8px 0;
+}
+
+.mf-security-note {
+  text-align: center;
+  border-top: 1px solid #eff2f6;
+  padding-top: 25px;
+  margin-top: 26px;
+  color: #9aaaba;
+  font-size: 12px;
+}
+
+.mf-qr {
+  display: block;
+  max-width: 220px;
+  margin: 24px auto;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid #dce4ed;
+}
+
+.mf-message {
+  margin: 18px 0 0;
+  border-radius: 12px;
+  padding: 15px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mf-message.error {
+  background: #fff0f2;
+  color: #af3945;
+  border: 1px solid #ffd6dc;
+}
+
+.mf-message.success {
+  background: #e9faf2;
+  color: #116a4f;
+  border: 1px solid #bfebd4;
+}
+
+/* ============================================
+   3. ESTRUCTURA DEL DASHBOARD
+============================================ */
+
+.mf-app {
+  display: grid;
+  grid-template-columns: 258px minmax(0, 1fr);
+  min-height: 100vh;
+  background: #f4f7fa;
+}
+
+.mf-sidebar {
+  background: #102b40;
+  color: #e2f1f6;
+  padding: 31px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  min-height: 650px;
+}
+
+.mf-logo {
+  padding: 0 8px;
+  margin-bottom: 43px;
+  font-size: 21px;
+}
+
+.mf-side-caption {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  font-weight: 800;
+  color: #7595a5;
+  margin: 13px 11px 12px;
+}
+
+.mf-side-group {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  border: 1px solid #ffffff1c;
+  background: #ffffff0b;
+  padding: 14px 12px;
+  border-radius: 13px;
+  color: #d0e5ee;
+  font-size: 13px;
+  margin-bottom: 30px;
+}
+
+.mf-side-group span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mf-nav {
+  display: grid;
+  gap: 6px;
+}
+
+.mf-nav button {
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  padding: 14px 13px;
+  color: #a3becb;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mf-nav button > span {
+  font-size: 20px;
+  width: 25px;
+  text-align: center;
+}
+
+.mf-nav button.active,
+.mf-nav button:hover {
+  color: white;
+  background: #ffffff17;
+}
+
+.mf-nav button.active {
+  box-shadow: inset 3px 0 #3de1c6;
+}
+
+.mf-nav button small {
+  margin-left: auto;
+  color: #50e3ca;
+}
+
+.mf-sidebar-bottom {
+  margin-top: auto;
+}
+
+.mf-sidebar-status {
+  background: #ffffff0a;
+  color: #b6ced8;
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 12px;
+  margin-bottom: 17px;
+}
+
+.mf-sidebar-status span {
+  color: #42d5b0;
+}
+
+.mf-side-user {
+  border-top: 1px solid #ffffff24;
+  padding: 20px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mf-side-avatar,
+.mf-top-avatar {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  border-radius: 12px;
+  background: #2a6376;
+  color: white;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.mf-side-user > div:last-child {
+  min-width: 0;
+}
+
+.mf-side-user b,
+.mf-side-user small {
+  display: block;
+}
+
+.mf-side-user b {
+  font-size: 12px;
+}
+
+.mf-side-user small {
+  font-size: 10px;
+  color: #94b5c3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: 145px;
+  margin-top: 5px;
+}
+
+.mf-side-logout {
+  width: 100%;
+  background: transparent;
+  border: 1px solid #ffffff2b;
+  border-radius: 10px;
+  text-align: left;
+  padding: 11px;
+  color: #cfe2e9;
+  margin-top: 6px;
+}
+
+.mf-side-logout:hover {
+  background: #ffffff12;
+}
+
+/* ============================================
+   4. BARRA SUPERIOR
+============================================ */
+
+.mf-workspace {
+  min-width: 0;
+}
+
+.mf-topbar {
+  height: 78px;
+  background: white;
+  border-bottom: 1px solid #e7edf4;
+  padding: 0 clamp(20px, 3vw, 46px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+
+.mf-breadcrumb {
+  font-weight: 800;
+  font-size: 13px;
+  color: #38536c;
+}
+
+.mf-breadcrumb span {
+  color: #a9bac8;
+  padding: 0 9px;
+}
+
+.mf-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+
+.mf-protected {
+  font-size: 11px;
+  color: #13856c;
+  background: #e8f8f0;
+  border-radius: 30px;
+  padding: 9px 12px;
+  font-weight: 800;
+}
+
+.mf-top-avatar {
+  background: #d6eef4;
+  color: #08798f;
+}
+
+.mf-content {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 38px clamp(18px, 3vw, 46px) 18px;
+}
+
+.mf-pagehead {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.mf-pagehead h1 {
+  font-size: clamp(25px, 3vw, 36px);
+  letter-spacing: -1.4px;
+  margin: 11px 0 8px;
+  color: #1b344a;
+}
+
+.mf-pagehead p {
+  color: #75889b;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.mf-page-tag {
+  background: white;
+  border: 1px solid #e0e8ef;
+  color: #678198;
+  font-size: 11px;
+  padding: 10px 13px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+.mf-footer {
+  text-align: center;
+  color: #9eafbf;
+  font-size: 11px;
+  margin-top: 50px;
+  padding: 20px 0;
+}
+
+/* ============================================
+   5. BANNER PRINCIPAL
+============================================ */
+
+.mf-hero-banner {
+  display: flex;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    115deg,
+    #0e3654,
+    #0c7182
+  );
+  border-radius: 24px;
+  padding: 39px 43px;
+  color: white;
+  min-height: 262px;
+  margin-bottom: 22px;
+  box-shadow: 0 14px 35px #10496620;
+}
+
+.mf-hero-banner > div:first-child {
+  z-index: 1;
+  max-width: 520px;
+}
+
+.mf-hero-banner span {
+  font-size: 10px;
+  letter-spacing: 1.4px;
+  font-weight: 800;
+  color: #9de9df;
+}
+
+.mf-hero-banner h2 {
+  font-size: clamp(24px, 2.8vw, 38px);
+  line-height: 1.18;
+  letter-spacing: -1.2px;
+  margin: 17px 0 10px;
+}
+
+.mf-hero-banner p {
+  font-size: 13px;
+  color: #c7e6ea;
+  line-height: 1.75;
+  max-width: 420px;
+}
+
+.mf-hero-banner button {
+  background: #ffffff;
+  color: #12667d;
+  border: 0;
+  border-radius: 10px;
+  padding: 11px 16px;
+  font-weight: 800;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.mf-hero-banner button b {
+  margin-left: 14px;
+}
+
+.mf-hero-art {
+  width: 260px;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.mf-orbit {
+  position: absolute;
+  width: 185px;
+  height: 185px;
+  border: 1px solid #ffffff3d;
+  border-radius: 50%;
+  top: 14px;
+  left: 40px;
+}
+
+.mf-orbit.two {
+  width: 245px;
+  height: 245px;
+  left: 11px;
+  top: -15px;
+  border-color: #ffffff20;
+}
+
+.mf-art-icon {
+  position: absolute;
+  top: 50px;
+  left: 96px;
+  background: #ffffff20;
+  border: 1px solid #ffffff55;
+  width: 78px;
+  height: 78px;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+  font-size: 45px;
+  backdrop-filter: blur(5px);
+}
+
+.mf-floating {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  background: #1abeb5;
+  color: white;
+  border: 3px solid #ffffff30;
+  border-radius: 14px;
+  width: 45px;
+  height: 45px;
+}
+
+.mf-floating.a {
+  top: 12px;
+  left: 30px;
+}
+
+.mf-floating.b {
+  bottom: 32px;
+  right: 0;
+}
+
+/* ============================================
+   6. ESTADÍSTICAS Y TARJETAS
+============================================ */
+
+.mf-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 17px;
+  margin-bottom: 22px;
+}
+
+.mf-stat-card {
+  background: white;
+  border: 1px solid #e5ebf1;
+  border-radius: 19px;
+  padding: 23px;
+  box-shadow: 0 5px 20px #1c3b5610;
+  min-width: 0;
+}
+
+.mf-stat-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  font-size: 22px;
+  border-radius: 12px;
+  margin-bottom: 17px;
+}
+
+.mf-stat-icon.blue {
+  background: #e5f2fc;
+  color: #137da8;
+}
+
+.mf-stat-icon.teal {
+  background: #e2f8f0;
+  color: #0b9b88;
+}
+
+.mf-stat-icon.violet {
+  background: #eeebfc;
+  color: #7c65bb;
+}
+
+.mf-stat-card > span,
+.mf-stat-card small {
+  display: block;
+  color: #718598;
+  font-size: 12px;
+}
+
+.mf-stat-card strong {
+  display: block;
+  margin: 9px 0;
+  font: 800 30px "Manrope", sans-serif;
+  color: #1c394f;
+  letter-spacing: -1px;
+}
+
+.mf-stat-card small {
+  font-size: 11px;
+  color: #9bb0bf;
+}
+
+.mf-two-col {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.mf-card {
+  background: white;
+  border: 1px solid #e3ebf2;
+  border-radius: 21px;
+  padding: 25px;
+  box-shadow: 0 5px 20px #1c3b560b;
+  min-width: 0;
+}
+
+.mf-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.mf-card-head h3 {
+  font-size: 17px;
+  letter-spacing: -0.5px;
+  margin: 0 0 7px;
+  color: #1b354a;
+}
+
+.mf-card-head p {
+  color: #8799a9;
+  font-size: 12px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.mf-inline-action {
+  border: 0;
+  background: none;
+  color: #0a869c;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* ============================================
+   7. GRUPOS DEL RESUMEN
+============================================ */
+
+.mf-mini-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.mf-mini-groups button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #edf1f4;
+  border-radius: 13px;
+  background: #fafcfe;
+  padding: 12px;
+  color: #31485d;
+  text-align: left;
+}
+
+.mf-mini-groups button.current {
+  border-color: #81d9d1;
+  background: #effcf9;
+}
+
+.mf-mini-groups button > span {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #e4f3f7;
+  color: #0a8596;
+  font-size: 20px;
+}
+
+.mf-mini-groups button b {
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mf-mini-groups button small {
+  margin-left: auto;
+  font-size: 10px;
+  color: #0b9690;
+  white-space: nowrap;
+}
+
+/* ============================================
+   8. PLAN DE FUTUROS MÓDULOS
+============================================ */
+
+.mf-roadmap {
+  display: grid;
+  gap: 18px;
+}
+
+.mf-roadmap > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mf-roadmap i {
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  width: 40px;
+  height: 40px;
+  background: #f1f5f9;
+  border-radius: 11px;
+  color: #188ba2;
+  font-weight: 800;
+  font-size: 12px;
+}
+
+.mf-roadmap span b,
+.mf-roadmap span small {
+  display: block;
+}
+
+.mf-roadmap span b {
+  font-size: 13px;
+}
+
+.mf-roadmap span small {
+  margin-top: 5px;
+  color: #91a3b3;
+  font-size: 11px;
+}
+
+/* ============================================
+   9. GRUPOS FAMILIARES
+============================================ */
+
+.mf-count {
+  background: #ebf7f9;
+  color: #0a8b98;
+  border-radius: 20px;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.mf-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mf-group-tile {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  background: #f9fbfd;
+  border: 1px solid #e5edf3;
+  border-radius: 16px;
+  text-align: left;
+  padding: 19px;
+  color: #2d4b61;
+  min-width: 0;
+}
+
+.mf-group-tile.current {
+  border-color: #5cc9c0;
+  background: #edfcf9;
+}
+
+.mf-group-tile .mf-group-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: #e1f2f8;
+  color: #09849d;
+  width: 44px;
+  height: 44px;
+  font-size: 25px;
+}
+
+.mf-group-tile b {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mf-group-tile span {
+  font-size: 11px;
+  color: #129b9a;
+}
+
+.mf-form label {
+  margin: 0 0 16px;
+}
+
+.mf-help-note {
+  background: #f3f8fa;
+  border: 1px solid #e2edf2;
+  border-radius: 12px;
+  color: #607b8c;
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 15px;
+  margin-top: 18px;
+}
+
+.mf-two-col.groups {
+  grid-template-columns: 1.3fr 1fr;
+}
+
+/* ============================================
+   10. FORMULARIO Y DIRECTORIO DE INTEGRANTES
+============================================ */
+
+.mf-primary.small {
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 12px 16px;
+}
+
+.mf-member-form {
+  border: 1px solid #d8ebef;
+  border-radius: 15px;
+  background: #f6fbfc;
+  padding: 19px;
+  margin-bottom: 23px;
+}
+
+.mf-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 17px;
+}
+
+.mf-member-form .mf-primary {
+  margin-top: 20px;
+}
+
+.mf-search-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin: 14px 0 20px;
+}
+
+.mf-search-row input {
+  max-width: 375px;
+  background: #fafcfe;
+}
+
+.mf-search-row span {
+  color: #8597a8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.mf-table-wrap {
+  overflow-x: auto;
+}
+
+.mf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 650px;
+}
+
+.mf-table th {
+  text-align: left;
+  color: #8395a6;
+  background: #f7fafc;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  padding: 15px 12px;
+  white-space: nowrap;
+}
+
+.mf-table td {
+  padding: 16px 12px;
+  border-bottom: 1px solid #edf1f5;
+  color: #516a80;
+}
+
+.mf-table .mf-person {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.mf-person i {
+  width: 35px;
+  height: 35px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-weight: 800;
+  color: #0c7f96;
+  background: #e3f4f9;
+  border-radius: 10px;
+}
+
+.mf-person b {
+  color: #2b455b;
+  overflow-wrap: anywhere;
+}
+
+.mf-status {
+  font-size: 11px;
+  border-radius: 20px;
+  padding: 7px 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.mf-status.yes {
+  background: #e4f8ee;
+  color: #12906c;
+}
+
+.mf-status.no {
+  background: #f5e9ed;
+  color: #a17086;
+}
+
+.mf-quiet-btn {
+  background: #f0f4f7;
+  border: 0;
+  color: #5d7284;
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mf-empty {
+  text-align: center;
+  padding: 35px;
+  color: #8799aa;
+}
+
+.mf-empty span {
+  display: block;
+  font-size: 33px;
+}
+
+.mf-empty b {
+  display: block;
+  color: #345268;
+  margin: 10px;
+}
+
+.mf-empty p {
+  font-size: 12px;
+}
+
+/* ============================================
+   11. ROLES Y PERMISOS
+============================================ */
+
+.mf-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.mf-role-grid > div {
+  background: #f9fbfd;
+  border: 1px solid #e6edf2;
+  border-radius: 15px;
+  padding: 20px;
+}
+
+.mf-role-grid span {
+  font-size: 26px;
+  color: #1294a1;
+}
+
+.mf-role-grid b {
+  display: block;
+  font-size: 13px;
+  color: #2c495e;
+  margin: 14px 0 8px;
+}
+
+.mf-role-grid p {
+  font-size: 12px;
+  color: #8295a7;
+  line-height: 1.7;
+  margin: 0;
+}
+
+/* ============================================
+   12. TABLETS Y PANTALLAS MEDIANAS
+============================================ */
+
+@media (max-width: 1150px) {
+  .mf-two-col,
+  .mf-two-col.groups {
+    grid-template-columns: 1fr;
+  }
+
+  .mf-hero-art {
+    width: 160px;
+    opacity: 0.6;
+  }
+
+  .mf-role-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 850px) {
+  .mf-app {
+    grid-template-columns: 1fr;
+  }
+
+  .mf-sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: 16px 20px;
+  }
+
+  .mf-logo {
+    margin-bottom: 12px;
+  }
+
+  .mf-side-caption,
+  .mf-side-group,
+  .mf-sidebar-bottom {
+    display: none;
+  }
+
+  .mf-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mf-nav button {
+    padding: 10px;
+    font-size: 11px;
+  }
+
+  .mf-nav button > span {
+    font-size: 16px;
+    width: auto;
+  }
+
+  .mf-topbar {
+    height: 64px;
+  }
+
+  .mf-content {
+    padding: 25px 17px;
+  }
+
+  .mf-auth-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .mf-auth-aside {
+    min-height: 260px;
+    padding: 26px;
+  }
+
+  .mf-auth-message {
+    margin: 26px 0 0;
+  }
+
+  .mf-auth-message h1 {
+    font-size: 30px;
+    margin: 11px 0;
+  }
+
+  .mf-auth-message p,
+  .mf-auth-benefits,
+  .mf-auth-bottom {
+    display: none;
+  }
+
+  .mf-auth-main {
+    padding: 25px;
+  }
+
+  .mf-hero-art {
+    display: none;
+  }
+}
+
+/* ============================================
+   13. CELULARES
+============================================ */
+
+@media (max-width: 610px) {
+  .mf-pagehead {
+    align-items: flex-start;
+  }
+
+  .mf-page-tag {
+    display: none;
+  }
+
+  .mf-hero-banner {
+    padding: 27px;
+  }
+
+  .mf-stat-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mf-stat-card {
+    padding: 18px;
+  }
+
+  .mf-group-grid,
+  .mf-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mf-card {
+    padding: 17px;
+  }
+
+  .mf-card-head {
+    flex-wrap: wrap;
+  }
+
+  .mf-nav button small {
+    display: none;
+  }
+
+  .mf-protected {
+    font-size: 10px;
+    padding: 7px;
+  }
+
+  .mf-topbar {
+    padding: 0 15px;
+  }
+
+  .mf-auth-box {
+    padding: 25px 20px;
+  }
+}
+
+/* ============================================
+   14. ACCESIBILIDAD
+============================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+
+
+/* ============================================
+   MEDFAMILY - RF-03
+   ROLES, INVITACIONES Y ACCESOS
+============================================ */
+
+.mf-section-space {
+  margin-top: 22px;
+}
+
+.mf-section-description {
+  color: #788b9e;
+  font-size: 13px;
+  line-height: 1.8;
+  margin-bottom: 20px;
+}
+
+.mf-access-list {
+  display: grid;
+  gap: 12px;
+}
+
+.mf-access-item {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 17px;
+  background: #f9fbfd;
+  border: 1px solid #e5edf3;
+  border-radius: 15px;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.mf-access-item:hover {
+  border-color: #bddde7;
+  box-shadow: 0 6px 22px
+    rgba(23, 59, 86, 0.06);
+}
+
+.mf-access-avatar {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #e4f4f8;
+  color: #0b829a;
+  font-size: 23px;
+}
+
+.mf-access-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.mf-access-info b {
+  display: block;
+  color: #26455d;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.mf-access-info small {
+  display: block;
+  color: #8398aa;
+  font-size: 11px;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+
+.mf-access-item .mf-primary.small {
+  flex-shrink: 0;
+  width: auto;
+}
+
+.mf-revoke-btn {
+  flex-shrink: 0;
+  padding: 10px 13px;
+  background: #fff0f0;
+  color: #b23c48;
+  border: 1px solid #f3d6db;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.mf-revoke-btn:hover:not(:disabled) {
+  background: #ffe3e5;
+}
+
+.mf-group-tile small {
+  font-size: 11px;
+  color: #7893a4;
+  line-height: 1.5;
+}
+
+.mf-group-tile.current small {
+  color: #0d8583;
+}
+
+.mf-help-note {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .mf-access-item {
+    flex-wrap: wrap;
+  }
+
+  .mf-access-item .mf-primary.small,
+  .mf-revoke-btn {
+    margin-left: auto;
+  }
+}
+
+
+
+
+/* ============================================
+   MEDFAMILY - RF-03
+   VINCULACIÓN DE IDENTIDAD FAMILIAR
+============================================ */
+
+.mf-links-module {
+  display: grid;
+  gap: 4px;
+  margin-top: 22px;
+}
+
+.mf-links-module .mf-card {
+  background: #ffffff;
+  border: 1px solid #e1eaf1;
+  border-radius: 20px;
+  box-shadow: 0 6px 22px rgba(20, 53, 78, 0.04);
+}
+
+.mf-links-module .mf-card h3 {
+  color: #193950;
+  font-weight: 800;
+}
+
+.mf-links-module .mf-member-form {
+  background: linear-gradient(
+    135deg,
+    #f4faff,
+    #effbf9
+  );
+  border-color: #d5eaf0;
+}
+
+.mf-links-module .mf-access-item {
+  background: #f9fcfe;
+  border-radius: 14px;
+}
+
+.mf-links-module .mf-access-avatar {
+  background: #e3f7f3;
+  color: #0b9485;
+}
+
+.mf-links-module .mf-help-note {
+  line-height: 1.7;
+}
+
+@media (max-width: 600px) {
+  .mf-links-module .mf-access-item {
+    flex-wrap: wrap;
+  }
+}
