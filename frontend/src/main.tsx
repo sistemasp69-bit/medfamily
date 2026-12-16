@@ -641,8 +641,8 @@ function App() {
       }
     }
     function activity() {check(); if (!expired) lastActivity = Date.now();}
-    const events = ['pointerdown','keydown','touchstart'];
-    events.forEach(event => window.addEventListener(event,activity));
+    const events = ['pointerdown','keydown','touchstart','scroll','wheel','input','change'];
+    events.forEach(event => window.addEventListener(event,activity,{passive:true}));
     document.addEventListener('visibilitychange',check);
     const timer = window.setInterval(check,1000);
     return () => {window.clearInterval(timer); events.forEach(event => window.removeEventListener(event,activity)); document.removeEventListener('visibilitychange',check);};

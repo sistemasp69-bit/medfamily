@@ -1,0 +1,112 @@
+openapi: 3.0.3
+info:
+  title: MedFamily Supabase REST API
+  version: 1.0.0
+  description: >-
+    Especificación de referencia de los recursos REST/RPC consumidos por el frontend.
+    El esquema definitivo lo expone Supabase PostgREST según las tablas, grants,
+    funciones y políticas RLS realmente instaladas. Sustituir el servidor por el
+    Project URL del proyecto MedFamily antes de usar Swagger UI.
+servers:
+  - url: https://{project_ref}.supabase.co
+    variables:
+      project_ref:
+        default: TU_PROJECT_REF
+security:
+  - bearerAuth: []
+    apiKey: []
+paths:
+  /rest/v1/families:
+    get:
+      summary: Listar familias accesibles por el usuario autenticado
+      parameters:
+        - in: query
+          name: select
+          schema: { type: string, example: id,name,owner_id }
+      responses:
+        '200': { description: Familias permitidas por RLS }
+        '401': { description: Sesión no válida }
+        '403': { description: MFA o permisos insuficientes }
+    post:
+      summary: Crear familia propia
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, owner_id]
+              properties:
+                name: { type: string, maxLength: 100 }
+                owner_id: { type: string, format: uuid }
+      responses:
+        '201': { description: Familia creada }
+        '403': { description: RLS rechazó la operación }
+  /rest/v1/family_members:
+    get:
+      summary: Consultar integrantes permitidos por RLS
+      responses:
+        '200': { description: Fichas accesibles }
+    post:
+      summary: Registrar integrante de familia
+      responses:
+        '201': { description: Integrante creado }
+  /rest/v1/mf_clinical_events:
+    get:
+      summary: Consultar eventos clínicos de una ficha autorizada
+      responses:
+        '200': { description: Eventos clínicos }
+    post:
+      summary: Crear evento clínico
+      responses:
+        '201': { description: Evento creado }
+  /rest/v1/mf_reminders:
+    get:
+      summary: Consultar recordatorios propios o asignados como cuidador
+      responses:
+        '200': { description: Recordatorios visibles por RLS }
+    post:
+      summary: Programar recordatorio por el usuario autenticado
+      responses:
+        '201': { description: Recordatorio programado }
+  /rest/v1/mf_audit:
+    get:
+      summary: Consultar auditoría como administrador propietario
+      responses:
+        '200': { description: Eventos de auditoría visibles }
+  /rest/v1/rpc/mf_invite_user:
+    post:
+      summary: Invitar una cuenta a una familia
+      responses:
+        '200': { description: Invitación procesada }
+  /rest/v1/rpc/mf_accept_invite:
+    post:
+      summary: Aceptar invitación propia
+      responses:
+        '200': { description: Invitación aceptada }
+  /rest/v1/rpc/mf_propose_member_link:
+    post:
+      summary: Proponer vinculación de una ficha a una cuenta
+      responses:
+        '200': { description: Solicitud creada }
+  /rest/v1/rpc/mf_accept_member_link:
+    post:
+      summary: Aceptar vinculación propia
+      responses:
+        '200': { description: Vinculación confirmada }
+  /rest/v1/rpc/mf_log_access:
+    post:
+      summary: Registrar consulta o exportación autorizada en auditoría
+      responses:
+        '204': { description: Acceso registrado }
+        '403': { description: Ficha no autorizada o MFA insuficiente }
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: apikey
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

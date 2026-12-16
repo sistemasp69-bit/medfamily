@@ -1,19 +1,54 @@
-# Pruebas manuales pendientes (datos ficticios)
+# Pruebas clínicas funcionales — datos ficticios
 
-- Crear familia A y B con distintos propietarios; comprobar que ninguna ve la otra.
-- Crear cuenta estándar, invitar, aceptar, vincular ficha y aceptar; comprobar que solo ve su ficha, incluso manipulando IDs desde API. Revocar y verificar acceso denegado. Probar sesión AAL1 sin MFA.
-- Crear cuidador, aceptar invitación, asignarlo a una ficha; debe ver solo recordatorios, sin diagnósticos, archivos o capacidad de modificación. Revocar asignación y acceso; repetir.
-- Crear y editar diagnóstico, alergia, antecedente, cirugía, receta y cita; recargar. Confirmar persistencia y línea temporal.
-- Adjuntar PDF/PNG/JPEG, abrir, ajustar zoom/contraste, rechazar formato no admitido y tamaño superior a 50 MB. Probar acceso por URL firmada y expiración, archivo de otra familia denegado.
-- Compartir estudio, abrir enlace publicado en sesión privada, contraseña incorrecta/adecuada, esperar expiración.
-- Crear cita a más de 48 h y verificar dos recordatorios. Crear receta con tres tomas, marcar realizada; verificar estados. Revisar recordatorios al modificar o suspender (limitación conocida).
-- Exportar .ics e importar en calendario; cerrar cita y vincular diagnóstico.
-- Guardar historial PDF con fechas, ficha emergencia y leer QR con otro equipo tras publicar. Verificar ausencia de información no autorizada.
-- Verificar auditoría de modificación, tiempo de respuesta y cierre de sesión por inactividad. Inspeccionar todas las políticas previas, grants y RPC con Supabase Security Advisor antes de cualquier uso distinto de demo.
+## Registros y línea de tiempo
 
-SQL de inspección (solo lectura):
-```sql
-select tablename,rowsecurity from pg_tables where schemaname='public' order by tablename;
-select tablename,policyname,cmd,roles,qual,with_check from pg_policies where schemaname in ('public','storage') order by tablename,policyname;
-select id,name,public,file_size_limit from storage.buckets where id='mf-clinical';
-```
+- Crear, editar y consultar diagnóstico con fecha, médico, institución, especialidad, condición y observaciones.
+- Registrar alergias con tipo, gravedad y reacción; antecedentes personales/familiares y cirugías.
+- Crear estudios con tipo, zona anatómica, médico solicitante y archivo.
+- Crear recetas con principio activo, nombre comercial, dosis, vía, frecuencia, duración y estado.
+- Crear citas con especialidad, centro, profesional, dirección/enlace, costo, motivo y estado.
+- Recargar y comprobar orden cronológico y persistencia.
+- Confirmar que los vínculos entre cita y resultado solo aceptan eventos del mismo integrante.
+
+## Archivos y compartición
+
+- Subir PDF, PNG y JPEG; abrir y descargar con URL temporal.
+- Subir DICOM sin compresión, monocromático, un fotograma y Little Endian; comprobar zoom, contraste y dimensiones.
+- Probar DICOM comprimido, multiframe o color: el visor debe mostrar un mensaje de incompatibilidad, no una imagen errónea.
+- Rechazar formatos no permitidos y archivos superiores a 50 MB.
+- Compartir un estudio; probar contraseña incorrecta/correcta y expiración de 10 minutos. Enviar enlace y contraseña por canales separados.
+- Verificar que una cuenta sin permiso no puede leer el objeto ni generar URL firmada.
+
+## Recetas, citas y recordatorios
+
+- Crear cita con más de 48 horas de anticipación; verificar recordatorios 48 y 24 horas antes.
+- Editar la fecha de la cita y comprobar que los recordatorios pendientes se regeneran.
+- Marcar cita como cancelada o concluida; verificar que no queden avisos futuros pendientes.
+- Crear receta con primera toma, número de tomas e intervalo; verificar la agenda.
+- Editar receta y cambiar estado a completado/suspendido; verificar eliminación de recordatorios futuros no realizados.
+- Marcar recordatorio realizado y comprobar persistencia.
+- Activar avisos del navegador; recordar que solo funcionan mientras la vista permanece abierta.
+- Activar preferencia de correo y comprobar envío únicamente después de desplegar Edge Function, configurar Resend y cron. El correo no debe contener datos clínicos.
+
+## Reportes y calendario
+
+- Exportar cita `.ics` e importarla en Google Calendar u Outlook.
+- Exportar historial con y sin rango de fechas.
+- Imprimir ficha de emergencia: verificar una página A4, grupo sanguíneo, contacto, alergias, medicación activa/permanente, afecciones crónicas y QR.
+- Escanear QR desde otro dispositivo; confirmar que abre la ficha solo después de iniciar sesión y verificar permisos.
+
+## Auditoría
+
+- Crear/editar/desactivar ficha; comprobar acciones `PROFILE_*`.
+- Crear/editar/eliminar evento y recordatorio; comprobar auditoría.
+- Abrir historial, visualizar/compartir estudio, abrir recordatorios y exportar reportes; comprobar eventos de acceso.
+- Revisar auditoría desde la cuenta administradora propietaria.
+- Intentar modificar o eliminar filas de auditoría desde el cliente; debe ser rechazado.
+
+## Limitaciones que no deben ocultarse
+
+- El visor DICOM incluido es básico y no sustituye un visor radiológico certificado.
+- Correo depende de Resend, dominio verificado, secretos y cron.
+- PDF/impresión depende del navegador y del diálogo de impresión.
+- Auditoría no registra toda lectura SQL ni acciones realizadas fuera de la aplicación.
+- La aceptación clínica real requiere evaluación profesional de seguridad, privacidad, normativa y continuidad operativa.

@@ -1,27 +1,58 @@
-# MedFamily — actualización clínica
+# MedFamily — guía de actualización integral
 
-Prototipo académico. **Solo datos ficticios.** No certificado para uso clínico real.
+**Trabajar sobre el proyecto MedFamily existente. No ejecutar el instalador inicial sobre una base con datos.** Usa únicamente datos ficticios durante las pruebas.
 
-1. Detener Vite con Ctrl+C. Descomprimir este ZIP en una carpeta diferente de la anterior.
-2. En el proyecto Supabase MedFamily existente, abrir SQL Editor y ejecutar **supabase/03_ACTUALIZAR_CLINICA.sql**. No ejecutar 01 nuevamente. La migración usa una transacción y no elimina registros existentes. Si falla, copiar el mensaje y no continuar.
-3. Ejecutar INSTALAR_ACTUALIZACION.bat desde la nueva carpeta. Pulsar Enter si el proyecto anterior está en Downloads/MedFamily_Base_GitHub_Supabase/MedFamily. En caso contrario introducir su ruta. Conserva frontend/.env, dependencias, configuración Git y crea respaldo del código. No instala nada en otros proyectos.
-4. Abrir la carpeta anterior en VS Code. En PowerShell ejecutar `cd frontend` y `npm.cmd run dev`. Abrir la URL indicada. Iniciar sesión y validar MFA. Seleccionar una familia y luego Centro médico.
-5. Probar con los casos de PRUEBAS_CLINICAS.md. No confundir que el menú aparezca con que el sistema esté verificado.
+## 1. Preparar el código
 
-## Roles
-- Propietario administrador: gestiona fichas, módulos clínicos y asignación explícita de cuidadores.
-- Miembro: debe aceptar invitación y vinculación verificada a su propia ficha; únicamente puede acceder a los eventos de su ficha según las políticas nuevas.
-- Cuidador: debe aceptar invitación y recibir asignación de ficha por UUID; solo ve recordatorios genéricos de sus fichas asignadas, no estudios ni historiales. La vista agrupa todas sus fichas autorizadas.
+1. Detén Vite con `Ctrl+C`.
+2. Descomprime la carpeta nueva en una ubicación distinta a la versión anterior.
+3. Conserva una copia de seguridad del código y del proyecto Supabase antes de modificarlo.
+4. Abre la carpeta `MedFamily` en VS Code.
+5. Copia `frontend/.env.example` como `frontend/.env` solo si no existe el archivo. Conserva la URL y la clave publicable del proyecto MedFamily correcto. No compartas el archivo `.env`.
 
-Las políticas y funciones antiguas del proyecto real deben inspeccionarse antes de considerar seguro el sistema. La migración protege las tablas nuevas mediante RLS y MFA AAL2. No modifica las funciones antiguas de invitación.
+## 2. Actualizar Supabase existente
 
-## Publicación (después de pruebas)
-La configuración GitHub Pages existente se conserva. Usar repositorio institucional con acceso de colaborador. En Settings > Secrets and variables > Actions > Variables crear VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY (solo publicable). Pages > Source > GitHub Actions. Agregar URL publicada a Auth > URL Configuration de Supabase. No publicar .env ni claves secretas. Los cambios SQL no se sincronizan por git push: aplicar scripts en Supabase por separado.
+1. Entra a Supabase y comprueba el nombre, Project URL y Project Ref del proyecto MedFamily.
+2. SQL Editor → ejecuta `supabase/03_ACTUALIZAR_CLINICA.sql` solo si no está aplicada. Esta migración agrega el esquema clínico.
+3. Ejecuta `supabase/04_OPERACION_AUDITORIA_NOTIFICACIONES.sql`. Es aditiva e idempotente; agrega auditoría de accesos, cambios, preferencias de correo y soporte DICOM.
+4. Ejecuta `supabase/05_VERIFICAR_COMPLETO.sql` y revisa tablas, RLS, funciones y bucket `mf-clinical`.
+5. **No ejecutes `01_INSTALAR_MEDFAMILY.sql`** en un proyecto ya inicializado. Si una consulta falla, detente y revisa el error antes de repetirla.
 
-## Limitaciones actuales
-- Carga prefirmada PDF/PNG/JPEG, sin DICOM ni conversión automática. Probar tamaños grandes y límites del proyecto.
-- Enlaces temporales de 10 minutos: URL firmada cifrada con AES-GCM y contraseña aleatoria. El enlace directo, una vez desbloqueado, funciona hasta expiración. No hay revocación individual antes del vencimiento. Solo funciona para receptores externos tras publicar el sitio.
-- Recordatorios 48/24 h y de tomas guardados al crear registros. Editar una cita o suspender tratamiento todavía requiere revisar recordatorios existentes. Avisos del navegador solo mientras la vista permanece abierta; falta servicio de notificación en segundo plano/correo.
-- Reportes por impresión a PDF. QR local apunta a ficha autenticada; requiere URL pública para acceder desde otro equipo. La ficha no garantiza una página cuando hay muchos registros.
-- Auditoría de INSERT/UPDATE/DELETE de eventos, no de todas las consultas y descargas. No puede editarse desde roles de la aplicación. Falta auditoría integral.
-- No hay pruebas de integración contra el Supabase real; solo comprobación TypeScript. No certifica HIPAA/RGPD, SLA, TLS 1.3 exclusivo, backups de 30 días, rendimiento, WCAG o escalado.
+## 3. Instalar y compilar
+
+Desde PowerShell:
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run build
+npm.cmd run dev
+```
+
+Abre la URL que muestra Vite. Para iniciar sesión, confirma el correo y configura TOTP MFA. Si el proyecto no está conectado, revisa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
+
+## 4. Roles
+
+- **Administrador familiar:** gestiona la familia, integrantes, registros, invitaciones y asignaciones.
+- **Miembro:** debe aceptar la invitación y la vinculación verificada a su propia ficha; no debe consultar el resto del directorio.
+- **Cuidador:** debe aceptar invitación con rol cuidador y recibir asignación explícita; ve recordatorios autorizados, no historial, diagnósticos ni archivos.
+
+Valida permisos con tres cuentas distintas (A administrador, B miembro, C cuidador). No basta con probar desde SQL Editor como administrador.
+
+## 5. Avisos por correo
+
+Para enviar recordatorios cuando el navegador está cerrado, sigue la sección 5 de `README.md`: despliega `supabase/functions/send-reminders`, configura `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `REMINDER_CRON_SECRET`, guarda URL/secreto en Vault y programa `pg_cron` cada minuto. La preferencia individual está desactivada por defecto. Si no configuras ese servicio, solo funcionan avisos locales mientras la vista está abierta.
+
+## 6. Publicar
+
+1. En GitHub Actions → Variables, configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` (clave publicable/anon únicamente).
+2. Settings → Pages → Source: GitHub Actions.
+3. Ejecuta el workflow y comprueba el despliegue.
+4. Agrega la URL de Pages en Supabase Auth → URL Configuration.
+5. Haz `git status` antes de `git add`; confirma que `.env`, `node_modules`, datos reales y secretos no se suban.
+
+Los cambios SQL y Edge Functions se aplican por separado. `git push` publica el frontend, no ejecuta migraciones SQL.
+
+## 7. Pruebas obligatorias
+
+Sigue `PRUEBAS.md` y `PRUEBAS_CLINICAS.md`. No marques requisitos como aceptados hasta probarlos en la URL publicada y el proyecto Supabase correcto. Revisa `ESTADO_REQUERIMIENTOS.md` para conocer las limitaciones DICOM, notificaciones, WCAG, rendimiento, SLA y cumplimiento normativo.

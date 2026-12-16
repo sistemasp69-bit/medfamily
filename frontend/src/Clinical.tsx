@@ -1,36 +1,521 @@
-import {useEffect,useState,useRef} from 'react';
-import {supabase} from './supabase';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { supabase } from './supabase';
 import './clinical.css';
-import {qrMatrix} from './vendor/qr';
-import {makeShare} from './Share';
-const db=supabase!;
-type Profile={id:string;full_name:string;blood_type:string;emergency_contact:string};
-type EventRow={id:string;member_id:string;kind:string;title:string;event_at:string;details:Record<string,string>;file_path:string|null;linked_event:string|null};
-type Reminder={id:string;member_id:string;label:string;due_at:string;done:boolean};
-const kinds:Record<string,string>={diagnosis:'Diagnóstico',allergy:'Alergia',history:'Antecedente',surgery:'Cirugía',study:'Estudio clínico',prescription:'Receta / tratamiento',appointment:'Cita médica'};
-const fields:Record<string,string[]>={diagnosis:['Médico','Institución','Especialidad','Condición aguda o crónica','Observaciones'],allergy:['Tipo de alergia','Gravedad','Reacción'],history:['Tipo personal o familiar','Observaciones'],surgery:['Institución','Médico','Observaciones'],study:['Tipo de estudio','Zona anatómica','Médico solicitante','Observaciones'],prescription:['Principio activo','Nombre comercial','Dosis','Vía','Frecuencia','Duración','Estado','Motivo / efectos adversos'],appointment:['Especialidad','Centro de salud','Profesional','Dirección / enlace virtual','Costo','Motivo','Estado']};
-const localDate=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
-const download=(name:string,content:string,mime:string)=>{const url=URL.createObjectURL(new Blob([content],{type:mime}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-const escapeIcs=(s:string)=>s.replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,'\\$&');
-export default function Clinical({familyId,role}:{familyId:string;role:string|null}){
- const [profiles,setProfiles]=useState<Profile[]>([]),[mid,setMid]=useState(''),[rows,setRows]=useState<EventRow[]>([]),[reminders,setReminders]=useState<Reminder[]>([]),[tab,setTab]=useState('timeline'),[kind,setKind]=useState('diagnosis'),[title,setTitle]=useState(''),[date,setDate]=useState(localDate),[details,setDetails]=useState<Record<string,string>>({}),[file,setFile]=useState<File|null>(null),[edit,setEdit]=useState(''),[link,setLink]=useState(''),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState<{url:string;pdf:boolean}|null>(null),[zoom,setZoom]=useState(1),[contrast,setContrast]=useState(100),[from,setFrom]=useState(''),[to,setTo]=useState(''),[caregiver,setCaregiver]=useState(''),[schedule,setSchedule]=useState(''),[count,setCount]=useState(1),[interval,setIntervalHours]=useState(8);
- const readonly=role==='caregiver';
- const current=useRef(mid);current.current=mid;
- const [shared,setShared]=useState<{link:string;password:string}|null>(null);
- const [notify,setNotify]=useState(false);const seen=useRef(new Set<string>());
- useEffect(()=>{if(!notify)return;const tick=()=>{for(const r of reminders){if(!r.done&&new Date(r.due_at).getTime()<=Date.now()&&!seen.current.has(r.id)){seen.current.add(r.id);try{new Notification('MedFamily',{body:'Tienes un recordatorio pendiente.'})}catch{}}}};tick();const id=setInterval(tick,15000);return()=>clearInterval(id)},[notify,reminders]);
- async function refresh(){if(readonly){const r=await db.from('mf_reminders').select('*').order('due_at');if(r.error)throw r.error;setReminders(r.data||[]);return}if(!mid)return;const [e,r]=await Promise.all([db.from('mf_clinical_events').select('*').eq('member_id',mid).order('event_at',{ascending:false}),db.from('mf_reminders').select('*').eq('member_id',mid).order('due_at')]);if(e.error)throw e.error;if(r.error)throw r.error;if(current.current!==mid)return;setRows(e.data||[]);setReminders(r.data||[])}
- function fail(e:unknown){setMsg(e instanceof Error?e.message:typeof e==='object'&&e&&'message'in e?String(e.message):String(e))}
- useEffect(()=>{let live=true;db.from('family_members').select('id,full_name,blood_type,emergency_contact').eq('family_id',familyId).eq('active',true).then(r=>{if(!live)return;if(r.error){fail(r.error);return}setProfiles(r.data||[]);setMid(r.data?.find(p=>p.id===new URLSearchParams(location.search).get('mf_member'))?.id||r.data?.[0]?.id||'')});return()=>{live=false}},[familyId]);
- useEffect(()=>{setRows([]);setReminders([]);setPreview(null);setShared(null);reset();refresh().catch(fail)},[mid,role]);
- function reset(){setEdit('');setTitle('');setDate(localDate());setDetails({});setFile(null);setLink('');setSchedule('');setCount(1)}
- async function save(e:React.FormEvent){e.preventDefault();if(!mid||readonly||busy)return;setBusy(true);setMsg('');let uploaded:string|null=null;let persisted=false;try{if(file){if(file.size>52428800||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Archivo PDF, PNG o JPEG de máximo 50 MB');uploaded=mid+'/'+crypto.randomUUID()+'.'+(file.type==='application/pdf'?'pdf':file.type==='image/png'?'png':'jpg');const signed=await db.storage.from('mf-clinical').createSignedUploadUrl(uploaded);if(signed.error)throw signed.error;const put=await db.storage.from('mf-clinical').uploadToSignedUrl(uploaded,signed.data.token,file,{contentType:file.type});if(put.error)throw put.error}const payload={title:title.trim(),event_at:new Date(date).toISOString(),details,linked_event:link||null,file_path:uploaded||(edit?rows.find(r=>r.id===edit)?.file_path:null)||null};const r=edit?await db.from('mf_clinical_events').update(payload).eq('id',edit).select().single():await db.from('mf_clinical_events').insert({...payload,member_id:mid,kind}).select().single();if(r.error)throw r.error;persisted=true;const times:Date[]=[];if(!edit&&kind==='appointment'){for(const h of [48,24]){const d=new Date(new Date(date).getTime()-h*3600000);if(d>new Date())times.push(d)}}if(!edit&&kind==='prescription'&&schedule){for(let i=0;i<Math.min(365,count);i++)times.push(new Date(new Date(schedule).getTime()+i*interval*3600000))}if(times.length){const rr=await db.from('mf_reminders').insert(times.map(d=>({member_id:mid,event_id:r.data.id,label:kind==='appointment'?'Recordatorio de cita':'Recordatorio de toma',due_at:d.toISOString()})));if(rr.error)throw Error('Registro guardado, pero fallaron recordatorios: '+rr.error.message)}reset();await refresh();setMsg('Registro guardado en Supabase.')}catch(err){if(uploaded&&!persisted)await db.storage.from('mf-clinical').remove([uploaded]);fail(err)}finally{setBusy(false)}}
- async function openFile(r:EventRow){if(!r.file_path)return;const a=await db.storage.from('mf-clinical').createSignedUrl(r.file_path,120);if(a.error)return fail(a.error);setPreview({url:a.data.signedUrl,pdf:r.file_path.endsWith('.pdf')});setZoom(1);setContrast(100)}
- async function share(r:EventRow){if(!r.file_path)return;const a=await db.storage.from('mf-clinical').createSignedUrl(r.file_path,600);if(a.error)throw a.error;setShared(await makeShare(a.data.signedUrl))}
- async function assign(){if(!mid||!caregiver)return;const r=await db.from('mf_caregiver_assignments').insert({member_id:mid,user_id:caregiver.trim()});if(r.error)return fail(r.error);setMsg('Asignación guardada. Requiere acceso caregiver activo en esta familia.');setCaregiver('')}
- async function revoke(){const r=await db.from('mf_caregiver_assignments').delete().eq('member_id',mid).eq('user_id',caregiver.trim());if(r.error)return fail(r.error);setMsg('Asignación retirada.');setCaregiver('')}
- const filtered=rows.filter(r=>(tab==='timeline'||tab==='reports'||r.kind===tab)&&(!from||r.event_at>=new Date(from).toISOString())&&(!to||r.event_at<new Date(to+'T23:59:59.999').toISOString()));const profile=profiles.find(p=>p.id===mid);
- function printReport(emergency:boolean){const div=document.createElement('div');div.className='mf-print';const append=(s:string,tag='p')=>{const p=document.createElement(tag);p.textContent=s;div.append(p)};append(emergency?'Ficha de emergencia':'Historial clínico','h1');append('MedFamily · Prototipo académico');append(profile?.full_name||'');append('Grupo sanguíneo: '+(profile?.blood_type||'Desconocido'));append('Contacto: '+(profile?.emergency_contact||'No registrado'));for(const r of (emergency?rows.filter(r=>['allergy','prescription','diagnosis'].includes(r.kind)):filtered)){append(kinds[r.kind]+': '+r.title,'h3');append(new Date(r.event_at).toLocaleString());append(Object.entries(r.details).map(([k,v])=>k+': '+v).join(' · '))}if(emergency){const matrix=qrMatrix(location.origin+location.pathname+'?mf_family='+encodeURIComponent(familyId)+'&mf_member='+encodeURIComponent(mid));const canvas=document.createElement('canvas');const n=matrix.length+8;canvas.width=n*4;canvas.height=n*4;const c=canvas.getContext('2d')!;c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle='black';matrix.forEach((row,y)=>row.forEach((v,x)=>{if(v)c.fillRect((x+4)*4,(y+4)*4,4,4)}));const img=document.createElement('img');img.src=canvas.toDataURL();img.width=112;img.height=112;div.append(img);append('QR: abrir ficha autorizada después de iniciar sesión. Contiene identificadores, no datos médicos.');}document.body.append(div);window.print();div.remove()}
- return <section className="mf-clinical"><header><div><h2>Centro médico familiar</h2><p>Historial, citas, tratamientos y documentos privados.</p></div><button onClick={()=>refresh().catch(fail)}>Actualizar</button></header>{msg&&<div role="status" className="mf-help-note">{msg}</div>}{!readonly&&<label>Integrante<select value={mid} onChange={e=>setMid(e.target.value)}>{profiles.length===0&&<option value="">Sin ficha autorizada</option>}{profiles.map(p=><option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>}{!readonly&&mid&&<><nav>{[['timeline','Línea de tiempo'],...Object.entries(kinds),['reports','Reportes'],['alerts','Recordatorios']].map(([k,v])=><button key={k} className={tab===k?'selected':''} onClick={()=>{setTab(k);reset();if(k in kinds)setKind(k)}}>{v}</button>)}</nav>{role==='admin'&&<details><summary>Asignar cuidador a esta ficha</summary><label>UUID de cuenta cuidadora activa<input value={caregiver} onChange={e=>setCaregiver(e.target.value)}/></label><button onClick={()=>assign().catch(fail)}>Asignar</button> <button onClick={()=>revoke().catch(fail)}>Revocar</button></details>}{!['alerts','reports'].includes(tab)&&<form onSubmit={save}><h3>{edit?'Editar registro':'Nuevo registro clínico'}</h3><div className="mf-clinic-grid"><label>Tipo<select disabled={!!edit} value={kind} onChange={e=>{setKind(e.target.value);setDetails({});setFile(null)}}>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Título<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Fecha y hora<input type="datetime-local" required value={date} onChange={e=>setDate(e.target.value)}/></label>{fields[kind].map(f=><label key={f}>{f}{f==='Estado'?<select value={details[f]||''} onChange={e=>setDetails({...details,[f]:e.target.value})}><option value="">Seleccionar</option>{(kind==='prescription'?['Activo','Completado','Suspendido','Crónico/permanente']:['Programada','Concluida','Cancelada']).map(v=><option key={v}>{v}</option>)}</select>:<input value={details[f]||''} onChange={e=>setDetails({...details,[f]:e.target.value})}/>}</label>)}{['study','prescription'].includes(kind)&&<label>Adjuntar PDF o imagen<input type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>}{kind==='appointment'&&<label>Vincular resultado<select value={link} onChange={e=>setLink(e.target.value)}><option value="">Sin vínculo</option>{rows.filter(r=>['study','diagnosis','prescription'].includes(r.kind)).map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label>}{kind==='prescription'&&!edit&&<><label>Primera toma<input type="datetime-local" value={schedule} onChange={e=>setSchedule(e.target.value)}/></label><label>Número de tomas<input type="number" min={1} max={365} value={count} onChange={e=>setCount(+e.target.value)}/></label><label>Intervalo en horas<input type="number" min={1} max={168} value={interval} onChange={e=>setIntervalHours(+e.target.value)}/></label></>}</div><button disabled={busy} type="submit">{busy?'Guardando…':'Guardar registro'}</button> <button type="button" onClick={reset}>Limpiar</button></form>}{tab==='reports'&&<div><label>Desde<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Hasta<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button onClick={()=>printReport(false)}>Imprimir historial / guardar PDF</button> <button onClick={()=>printReport(true)}>Imprimir ficha de emergencia</button></div>}{tab!=='alerts'&&<div className="mf-clinic-list">{filtered.map(r=><article key={r.id}><small>{kinds[r.kind]} · {new Date(r.event_at).toLocaleString()}</small><h3>{r.title}</h3><dl>{Object.entries(r.details).map(([k,v])=><ReactFragment key={k} k={k} v={v}/>)}</dl>{r.linked_event&&<p>Vinculado: {rows.find(x=>x.id===r.linked_event)?.title||'Registro relacionado'}</p>}<button onClick={()=>{setEdit(r.id);setKind(r.kind);setTitle(r.title);const d=new Date(r.event_at);setDate(new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16));setDetails(r.details);setLink(r.linked_event||'');setTab(r.kind);window.scrollTo(0,0)}}>Editar</button>{r.file_path&&<><button onClick={()=>openFile(r).catch(fail)}>Ver / descargar</button><button onClick={()=>share(r).catch(fail)}>Compartir 10 min</button></>}{r.kind==='appointment'&&<button onClick={()=>download('cita.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//MedFamily//ES','BEGIN:VEVENT','UID:'+r.id+'@medfamily','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d{3}/g,''),'DTSTART:'+new Date(r.event_at).toISOString().replace(/[-:]|\.\d{3}/g,''),'SUMMARY:'+escapeIcs(r.title),'END:VEVENT','END:VCALENDAR',''].join('\r\n'),'text/calendar')}>Exportar .ics</button>}</article>)}{!filtered.length&&<p>No hay registros en esta vista.</p>}</div>}</>}{(readonly||tab==='alerts')&&<div className="mf-clinic-list"><h3>Recordatorios autorizados {readonly?'(todas tus fichas asignadas)':''}</h3><div><button onClick={async()=>{if(!('Notification' in window)){setMsg('Notificaciones no disponibles');return}const p=await Notification.requestPermission();setNotify(p==='granted');setMsg(p==='granted'?'Alertas activas mientras esta pantalla permanezca abierta.':'Permiso no concedido')}}>Activar avisos del navegador</button><p>Los avisos locales requieren mantener abierta esta vista.</p></div>{reminders.map(r=><article key={r.id}><h3>{r.label}</h3><p>{new Date(r.due_at).toLocaleString()} · {r.done?'Realizado':new Date(r.due_at)<new Date()?'Vencido':'Programado'}</p>{!readonly&&!r.done&&<button onClick={async()=>{const x=await db.from('mf_reminders').update({done:true}).eq('id',r.id);if(x.error)fail(x.error);else refresh().catch(fail)}}>Marcar realizado</button>}</article>)}{!reminders.length&&<p>No hay recordatorios autorizados.</p>}</div>}{shared&&<div className="mf-clinic-preview"><h3>Enlace cifrado · 10 minutos</h3><p>Envía el enlace y contraseña por canales separados. El enlace directo desbloqueado sigue siendo utilizable hasta su vencimiento. En localhost solo funciona en tu equipo.</p><label>Enlace<input readOnly value={shared.link}/></label><label>Contraseña<input readOnly value={shared.password}/></label><button onClick={()=>setShared(null)}>Cerrar</button></div>}{preview&&<div className="mf-clinic-preview"><button onClick={()=>setPreview(null)}>Cerrar visor</button> <a href={preview.url} target="_blank" rel="noreferrer">Abrir archivo</a>{preview.pdf?<iframe title="PDF clínico" src={preview.url}/>:<><label>Zoom<input type="range" min="1" max="3" step="0.1" value={zoom} onChange={e=>setZoom(+e.target.value)}/></label><label>Contraste<input type="range" min="50" max="200" value={contrast} onChange={e=>setContrast(+e.target.value)}/></label><div style={{overflow:'auto'}}><img alt="Estudio médico" src={preview.url} style={{width:`${zoom*100}%`,filter:`contrast(${contrast}%)`}}/></div></>}</div>}</section>
+import { qrMatrix } from './vendor/qr';
+import { makeShare } from './Share';
+import { decodeDicom, type DecodedDicom } from './dicom';
+
+const db = supabase!;
+type EventKind = 'diagnosis' | 'allergy' | 'history' | 'surgery' | 'study' | 'prescription' | 'appointment';
+type Profile = { id: string; full_name: string; blood_type: string; emergency_contact: string };
+type EventRow = { id: string; member_id: string; kind: EventKind; title: string; event_at: string; details: Record<string, string>; file_path: string | null; linked_event: string | null };
+type Reminder = { id: string; member_id: string; event_id: string; label: string; due_at: string; done: boolean; created_by?: string | null };
+type AuditRow = { id: number; actor: string | null; action: string; record_id: string | null; member_id: string; created_at: string };
+type Preview = { url: string; kind: 'pdf' | 'image' | 'dicom'; dicom?: DecodedDicom };
+
+const kinds: Record<EventKind, string> = {
+  diagnosis: 'Diagnóstico', allergy: 'Alergia', history: 'Antecedente', surgery: 'Cirugía',
+  study: 'Estudio clínico', prescription: 'Receta / tratamiento', appointment: 'Cita médica',
+};
+const fields: Record<EventKind, string[]> = {
+  diagnosis: ['Médico', 'Institución', 'Especialidad', 'Condición aguda o crónica', 'Observaciones'],
+  allergy: ['Tipo de alergia', 'Gravedad', 'Reacción'],
+  history: ['Tipo personal o familiar', 'Observaciones'],
+  surgery: ['Institución', 'Médico', 'Observaciones'],
+  study: ['Tipo de estudio', 'Zona anatómica', 'Médico solicitante', 'Observaciones'],
+  prescription: ['Principio activo', 'Nombre comercial', 'Dosis', 'Vía', 'Frecuencia', 'Duración', 'Estado', 'Motivo / efectos adversos'],
+  appointment: ['Especialidad', 'Centro de salud', 'Profesional', 'Dirección / enlace virtual', 'Costo', 'Motivo', 'Estado'],
+};
+const localDate = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+const download = (name: string, content: string, mime: string) => {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const escapeIcs = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/[,;]/g, '\\$&');
+const isDicomFile = (file: File) => file.type === 'application/dicom' || /\.(dcm|dicom)$/i.test(file.name);
+const fileMime = (file: File) => isDicomFile(file) ? 'application/dicom' : file.type;
+const fileExtension = (file: File) => isDicomFile(file) ? 'dcm' : file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : 'jpg';
+
+export default function Clinical({ familyId, role }: { familyId: string; role: string | null }) {
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [mid, setMid] = useState('');
+  const [rows, setRows] = useState<EventRow[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [tab, setTab] = useState('timeline');
+  const [kind, setKind] = useState<EventKind>('diagnosis');
+  const [title, setTitle] = useState('');
+  const [date, setDate] = useState(localDate);
+  const [details, setDetails] = useState<Record<string, string>>({});
+  const [file, setFile] = useState<File | null>(null);
+  const [edit, setEdit] = useState('');
+  const [link, setLink] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [contrast, setContrast] = useState(100);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [caregiver, setCaregiver] = useState('');
+  const [schedule, setSchedule] = useState('');
+  const [count, setCount] = useState(1);
+  const [interval, setIntervalHours] = useState(8);
+  const [shared, setShared] = useState<{ link: string; password: string } | null>(null);
+  const [notify, setNotify] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const seen = useRef(new Set<string>());
+  const current = useRef(mid);
+  const dicomCanvas = useRef<HTMLCanvasElement | null>(null);
+  current.current = mid;
+  const readonly = role === 'caregiver';
+  const profile = profiles.find((p) => p.id === mid);
+
+  useEffect(() => {
+    if (readonly) return;
+    let live = true;
+    db.from('family_members')
+      .select('id,full_name,blood_type,emergency_contact')
+      .eq('family_id', familyId).eq('active', true)
+      .then((r) => {
+        if (!live) return;
+        if (r.error) { fail(r.error); return; }
+        setProfiles(r.data || []);
+        setMid(r.data?.find((p) => p.id === new URLSearchParams(location.search).get('mf_member'))?.id || r.data?.[0]?.id || '');
+      });
+    return () => { live = false; };
+  }, [familyId, readonly]);
+
+  useEffect(() => {
+    if (!preview?.dicom || !dicomCanvas.current) return;
+    const canvas = dicomCanvas.current;
+    canvas.width = preview.dicom.width;
+    canvas.height = preview.dicom.height;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const image = context.createImageData(preview.dicom.width, preview.dicom.height);
+    image.data.set(preview.dicom.rgba);
+    context.putImageData(image, 0, 0);
+  }, [preview]);
+
+  useEffect(() => {
+    if (!notify || typeof Notification === 'undefined') return;
+    const tick = () => {
+      for (const reminder of reminders) {
+        if (!reminder.done && new Date(reminder.due_at).getTime() <= Date.now() && !seen.current.has(reminder.id)) {
+          seen.current.add(reminder.id);
+          try { new Notification('MedFamily', { body: reminder.label + ': tienes un recordatorio pendiente.' }); } catch { /* El navegador puede bloquear avisos. */ }
+        }
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 15000);
+    return () => window.clearInterval(timer);
+  }, [notify, reminders]);
+
+  useEffect(() => {
+    setRows([]); setReminders([]); setAudit([]); setPreview(null); setShared(null); reset();
+    refresh().catch(fail);
+    if (!readonly) loadEmailPreference().catch(() => setEmailEnabled(false));
+  }, [mid, role]);
+
+  function fail(error: unknown) {
+    setMsg(error instanceof Error ? error.message : typeof error === 'object' && error && 'message' in error ? String(error.message) : String(error));
+  }
+
+  async function logAction(action: string, recordId: string | null = null, memberId = mid) {
+    if (!memberId) return;
+    const { error } = await db.rpc('mf_log_access', { p_member_id: memberId, p_action: action, p_record_id: recordId });
+    if (error) console.warn('Auditoría MedFamily no disponible:', error.message);
+  }
+
+  async function refresh() {
+    if (readonly) {
+      const r = await db.from('mf_reminders').select('id,member_id,event_id,label,due_at,done').order('due_at');
+      if (r.error) throw r.error;
+      setReminders(r.data || []);
+      const memberIds = [...new Set((r.data || []).map((item) => item.member_id as string))];
+      await Promise.all(memberIds.map((id) => logAction('VIEW_REMINDERS', null, id)));
+      return;
+    }
+    if (!mid) return;
+    await logAction('VIEW_CLINICAL_HISTORY');
+    const [events, remindersResult] = await Promise.all([
+      db.from('mf_clinical_events').select('*').eq('member_id', mid).order('event_at', { ascending: false }),
+      db.from('mf_reminders').select('id,member_id,event_id,label,due_at,done').eq('member_id', mid).order('due_at'),
+    ]);
+    if (events.error) throw events.error;
+    if (remindersResult.error) throw remindersResult.error;
+    if (current.current !== mid) return;
+    setRows(events.data || []);
+    setReminders(remindersResult.data || []);
+    if (role === 'admin') {
+      const auditResult = await db.from('mf_audit').select('*').eq('member_id', mid).order('created_at', { ascending: false }).limit(100);
+      if (!auditResult.error) setAudit(auditResult.data || []);
+    }
+  }
+
+  async function loadEmailPreference() {
+    const { data: auth } = await db.auth.getUser();
+    if (!auth.user) return;
+    const { data, error } = await db.from('mf_notification_preferences').select('email_enabled').eq('user_id', auth.user.id).maybeSingle();
+    if (error) throw error;
+    setEmailEnabled(Boolean(data?.email_enabled));
+  }
+
+  async function setEmailPreference(enabled: boolean) {
+    setEmailBusy(true); setMsg('');
+    try {
+      const { data: auth, error: authError } = await db.auth.getUser();
+      if (authError || !auth.user) throw authError || new Error('Inicia sesión nuevamente.');
+      const { error } = await db.from('mf_notification_preferences').upsert({ user_id: auth.user.id, email_enabled: enabled }, { onConflict: 'user_id' });
+      if (error) throw error;
+      setEmailEnabled(enabled);
+      setMsg(enabled ? 'Avisos por correo activados. Se enviarán cuando el servicio de correo esté configurado.' : 'Avisos por correo desactivados.');
+    } catch (error) { fail(error); }
+    finally { setEmailBusy(false); }
+  }
+
+  function reset() {
+    setEdit(''); setTitle(''); setDate(localDate()); setDetails({}); setFile(null); setLink(''); setSchedule(''); setCount(1); setIntervalHours(8);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!mid || readonly || busy) return;
+    setBusy(true); setMsg('');
+    let uploaded: string | null = null;
+    let persisted = false;
+    try {
+      if (file) {
+        const mime = fileMime(file);
+        if (file.size > 52428800 || !['application/pdf', 'image/png', 'image/jpeg', 'application/dicom'].includes(mime)) {
+          throw new Error('Adjunta PDF, PNG, JPEG o DICOM sin compresión, de máximo 50 MB.');
+        }
+        uploaded = mid + '/' + crypto.randomUUID() + '.' + fileExtension(file);
+        const signed = await db.storage.from('mf-clinical').createSignedUploadUrl(uploaded);
+        if (signed.error) throw signed.error;
+        const put = await db.storage.from('mf-clinical').uploadToSignedUrl(uploaded, signed.data.token, file, { contentType: mime });
+        if (put.error) throw put.error;
+      }
+      const payload = {
+        title: title.trim(), event_at: new Date(date).toISOString(), details,
+        linked_event: link || null,
+        file_path: uploaded || (edit ? rows.find((r) => r.id === edit)?.file_path : null) || null,
+      };
+      const result = edit
+        ? await db.from('mf_clinical_events').update(payload).eq('id', edit).eq('member_id', mid).select().single()
+        : await db.from('mf_clinical_events').insert({ ...payload, member_id: mid, kind }).select().single();
+      if (result.error) throw result.error;
+      persisted = true;
+
+      const { data: auth, error: authError } = await db.auth.getUser();
+      if (authError || !auth.user) throw authError || new Error('No se pudo identificar la cuenta para los recordatorios.');
+      if (edit) {
+        const removed = await db.from('mf_reminders').delete().eq('event_id', result.data.id).eq('done', false);
+        if (removed.error) throw new Error('Registro guardado, pero no se pudieron actualizar los recordatorios: ' + removed.error.message);
+      }
+      const status = (details.Estado || '').toLocaleLowerCase('es');
+      const terminal = (kind === 'appointment' && ['cancelada', 'concluida'].includes(status)) || (kind === 'prescription' && ['completado', 'suspendido'].includes(status));
+      const times: Date[] = [];
+      if (!terminal && kind === 'appointment') {
+        for (const hours of [48, 24]) {
+          const due = new Date(new Date(date).getTime() - hours * 3600000);
+          if (due > new Date()) times.push(due);
+        }
+      }
+      if (!terminal && kind === 'prescription' && schedule) {
+        for (let i = 0; i < Math.min(365, Math.max(1, count)); i++) times.push(new Date(new Date(schedule).getTime() + i * Math.max(1, interval) * 3600000));
+      }
+      if (times.length) {
+        const inserted = await db.from('mf_reminders').insert(times.map((due) => ({
+          member_id: mid, event_id: result.data.id,
+          label: kind === 'appointment' ? 'Recordatorio de cita' : 'Recordatorio de toma',
+          due_at: due.toISOString(), created_by: auth.user!.id,
+        })));
+        if (inserted.error) throw new Error('Registro guardado, pero falló la programación de avisos: ' + inserted.error.message);
+      }
+      reset(); await refresh(); setMsg('Registro guardado en Supabase.');
+    } catch (error) {
+      if (uploaded && !persisted) await db.storage.from('mf-clinical').remove([uploaded]);
+      fail(error);
+    } finally { setBusy(false); }
+  }
+
+  async function openFile(row: EventRow) {
+    if (!row.file_path) return;
+    try {
+      const signed = await db.storage.from('mf-clinical').createSignedUrl(row.file_path, 120);
+      if (signed.error) throw signed.error;
+      await logAction('VIEW_STUDY', row.id);
+      if (/\.dcm$/i.test(row.file_path)) {
+        const response = await fetch(signed.data.signedUrl);
+        if (!response.ok) throw new Error('No se pudo descargar el DICOM temporal.');
+        const dicom = decodeDicom(await response.arrayBuffer());
+        setPreview({ url: signed.data.signedUrl, kind: 'dicom', dicom });
+      } else {
+        setPreview({ url: signed.data.signedUrl, kind: row.file_path.endsWith('.pdf') ? 'pdf' : 'image' });
+      }
+      setZoom(1); setContrast(100);
+    } catch (error) { fail(error); }
+  }
+
+  async function share(row: EventRow) {
+    if (!row.file_path) return;
+    try {
+      const signed = await db.storage.from('mf-clinical').createSignedUrl(row.file_path, 600);
+      if (signed.error) throw signed.error;
+      await logAction('SHARE_STUDY', row.id);
+      setShared(await makeShare(signed.data.signedUrl));
+    } catch (error) { fail(error); }
+  }
+
+  async function assignCaregiver() {
+    if (!mid || !caregiver.trim()) return;
+    const { error } = await db.from('mf_caregiver_assignments').insert({ member_id: mid, user_id: caregiver.trim() });
+    if (error) { fail(error); return; }
+    setMsg('Cuidador asignado a esta ficha. Debe tener una invitación activa con rol de cuidador.');
+    setCaregiver('');
+  }
+
+  async function revokeCaregiver() {
+    if (!mid || !caregiver.trim()) return;
+    const { error } = await db.from('mf_caregiver_assignments').delete().eq('member_id', mid).eq('user_id', caregiver.trim());
+    if (error) { fail(error); return; }
+    setMsg('Asignación de cuidador retirada.');
+    setCaregiver('');
+  }
+
+  const filtered = rows.filter((row) =>
+    (tab === 'timeline' || tab === 'reports' || row.kind === tab) &&
+    (!from || row.event_at >= new Date(from).toISOString()) &&
+    (!to || row.event_at < new Date(to + 'T23:59:59.999').toISOString())
+  );
+
+  function printReport(emergency: boolean) {
+    if (!profile) return;
+    void logAction(emergency ? 'EXPORT_EMERGENCY' : 'EXPORT_HISTORY');
+    const root = document.createElement('section');
+    root.className = emergency ? 'mf-print mf-print-emergency' : 'mf-print mf-print-history';
+    const append = (tagName: string, value: string, className = '') => {
+      const node = document.createElement(tagName);
+      node.textContent = value;
+      if (className) node.className = className;
+      root.append(node);
+      return node;
+    };
+    append('h1', emergency ? 'Ficha médica de emergencia' : 'Historial clínico familiar');
+    append('p', 'MedFamily · Generado el ' + new Date().toLocaleString(), 'mf-print-meta');
+    append('h2', profile.full_name);
+    append('p', 'Grupo sanguíneo: ' + (profile.blood_type || 'Desconocido'));
+    append('p', 'Contacto de emergencia: ' + (profile.emergency_contact || 'No registrado'));
+
+    const addRecords = (heading: string, items: EventRow[], max: number) => {
+      append('h3', heading);
+      const list = document.createElement('ul');
+      for (const row of items.slice(0, max)) {
+        const li = document.createElement('li');
+        const detail = Object.entries(row.details || {}).filter(([, value]) => value).map(([key, value]) => key + ': ' + value).join(' · ');
+        li.textContent = (row.title + (detail ? ' — ' + detail : '') + ' (' + new Date(row.event_at).toLocaleDateString() + ')').slice(0, 220);
+        list.append(li);
+      }
+      if (!items.length) { const li = document.createElement('li'); li.textContent = 'No registrado.'; list.append(li); }
+      if (items.length > max) { const li = document.createElement('li'); li.textContent = 'Y ' + (items.length - max) + ' registro(s) adicional(es) en el historial.'; list.append(li); }
+      root.append(list);
+    };
+
+    if (emergency) {
+      const allergies = rows.filter((row) => row.kind === 'allergy');
+      const medications = rows.filter((row) => row.kind === 'prescription' && !['completado', 'suspendido'].includes((row.details.Estado || '').toLocaleLowerCase('es')));
+      const chronic = rows.filter((row) => row.kind === 'diagnosis' && /cr[oó]nic/i.test(row.details['Condición aguda o crónica'] || ''));
+      addRecords('Alergias registradas', allergies, 4);
+      addRecords('Medicamentos activos / permanentes', medications, 4);
+      addRecords('Afecciones crónicas', chronic, 3);
+      const matrix = qrMatrix(location.origin + location.pathname + '?mf_family=' + encodeURIComponent(familyId) + '&mf_member=' + encodeURIComponent(mid));
+      const canvas = document.createElement('canvas');
+      const size = matrix.length + 8; canvas.width = size * 4; canvas.height = size * 4;
+      const context = canvas.getContext('2d');
+      if (context) {
+        context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#000';
+        matrix.forEach((line, y) => line.forEach((value, x) => { if (value) context.fillRect((x + 4) * 4, (y + 4) * 4, 4, 4); }));
+        const image = document.createElement('img'); image.src = canvas.toDataURL(); image.width = 88; image.height = 88; image.alt = 'Código QR de acceso autorizado'; root.append(image);
+      }
+      append('p', 'El código QR dirige a la plataforma; requiere iniciar sesión y tener permisos. No contiene el historial médico.', 'mf-print-meta');
+      append('p', 'En una emergencia, comuníquese con los servicios locales de emergencia. Esta ficha no sustituye la valoración médica.', 'mf-print-meta');
+    } else {
+      for (const row of filtered) {
+        append('h3', kinds[row.kind] + ': ' + row.title);
+        append('p', new Date(row.event_at).toLocaleString() + ' · ' + Object.entries(row.details || {}).map(([key, value]) => key + ': ' + value).join(' · '));
+      }
+    }
+    document.body.append(root);
+    window.print();
+    root.remove();
+  }
+
+  return (
+    <section className="mf-clinical">
+      <header>
+        <div><h2>Centro médico familiar</h2><p>Historial, citas, tratamientos y documentos privados.</p></div>
+        <button type="button" onClick={() => refresh().catch(fail)}>Actualizar</button>
+      </header>
+      {msg && <div role="status" aria-live="polite" className="mf-help-note">{msg}</div>}
+
+      {!readonly && <label>Integrante
+        <select value={mid} onChange={(event) => setMid(event.target.value)}>
+          {!profiles.length && <option value="">Sin ficha autorizada</option>}
+          {profiles.map((item) => <option key={item.id} value={item.id}>{item.full_name}</option>)}
+        </select>
+      </label>}
+
+      {!readonly && mid && <>
+        <nav aria-label="Secciones clínicas">
+          {([['timeline', 'Línea de tiempo'], ...Object.entries(kinds), ['reports', 'Reportes'], ['alerts', 'Recordatorios'], ...(role === 'admin' ? [['audit', 'Auditoría']] : [])] as [string, string][]).map(([key, label]) => (
+            <button type="button" key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => { setTab(key); reset(); if (key in kinds) setKind(key as EventKind); }}>
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        {role === 'admin' && <details>
+          <summary>Asignar o retirar un cuidador de esta ficha</summary>
+          <label>UUID de la cuenta cuidadora activa<input value={caregiver} onChange={(event) => setCaregiver(event.target.value)} placeholder="UUID de Supabase Auth" /></label>
+          <button type="button" onClick={() => assignCaregiver().catch(fail)}>Asignar</button>
+          <button type="button" onClick={() => revokeCaregiver().catch(fail)}>Revocar</button>
+        </details>}
+
+        {!['alerts', 'reports', 'audit'].includes(tab) && <form onSubmit={save}>
+          <h3>{edit ? 'Editar registro' : 'Nuevo registro clínico'}</h3>
+          <div className="mf-clinic-grid">
+            <label>Tipo<select disabled={Boolean(edit)} value={kind} onChange={(event) => { setKind(event.target.value as EventKind); setDetails({}); setFile(null); }}>
+              {Object.entries(kinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <label>Título<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+            <label>Fecha y hora<input type="datetime-local" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
+            {fields[kind].map((field) => <label key={field}>{field}
+              {field === 'Estado' ? <select value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })}>
+                <option value="">Seleccionar</option>
+                {(kind === 'prescription' ? ['Activo', 'Completado', 'Suspendido', 'Crónico/permanente'] : ['Programada', 'Concluida', 'Cancelada']).map((value) => <option key={value}>{value}</option>)}
+              </select> : <input value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />}
+            </label>)}
+            {['study', 'prescription'].includes(kind) && <label>Adjuntar PDF, imagen o DICOM (máximo 50 MB)
+              <input type="file" accept="application/pdf,image/png,image/jpeg,application/dicom,.dcm,.dicom" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+            </label>}
+            {kind === 'appointment' && <label>Vincular resultado
+              <select value={link} onChange={(event) => setLink(event.target.value)}><option value="">Sin vínculo</option>
+                {rows.filter((row) => ['study', 'diagnosis', 'prescription'].includes(row.kind)).map((row) => <option key={row.id} value={row.id}>{row.title}</option>)}
+              </select>
+            </label>}
+            {kind === 'prescription' && <>
+              <label>Primera toma / siguiente recordatorio<input type="datetime-local" value={schedule} onChange={(event) => setSchedule(event.target.value)} /></label>
+              <label>Número de tomas<input type="number" min={1} max={365} value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>
+              <label>Intervalo en horas<input type="number" min={1} max={168} value={interval} onChange={(event) => setIntervalHours(Number(event.target.value))} /></label>
+            </>}
+          </div>
+          <button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar registro'}</button>
+          <button type="button" onClick={reset}>Limpiar</button>
+        </form>}
+
+        {tab === 'reports' && <div className="mf-clinic-panel">
+          <h3>Exportar información clínica</h3>
+          <label>Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+          <label>Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+          <button type="button" onClick={() => printReport(false)}>Imprimir historial / guardar PDF</button>
+          <button type="button" onClick={() => printReport(true)}>Ficha de emergencia (una página)</button>
+        </div>}
+
+        {tab === 'audit' && <div className="mf-clinic-list">
+          <h3>Registro de actividad de esta ficha</h3>
+          {audit.map((item) => <article key={item.id}><strong>{item.action}</strong><p>{new Date(item.created_at).toLocaleString()}</p><small>Cuenta: {item.actor || 'Sistema'} · Registro: {item.record_id || '—'}</small></article>)}
+          {!audit.length && <p>No hay actividad registrada todavía. Aplica la migración 04 para habilitar auditoría ampliada.</p>}
+        </div>}
+
+        {tab !== 'alerts' && tab !== 'audit' && <div className="mf-clinic-list">
+          {filtered.map((row) => <article key={row.id}>
+            <small>{kinds[row.kind]} · {new Date(row.event_at).toLocaleString()}</small>
+            <h3>{row.title}</h3>
+            <dl>{Object.entries(row.details || {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>
+            {row.linked_event && <p>Vinculado: {rows.find((item) => item.id === row.linked_event)?.title || 'Registro relacionado'}</p>}
+            <button type="button" onClick={() => {
+              setEdit(row.id); setKind(row.kind); setTitle(row.title);
+              const eventDate = new Date(row.event_at);
+              setDate(new Date(eventDate.getTime() - eventDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+              setDetails(row.details || {}); setLink(row.linked_event || '');
+              const pendingReminders = reminders.filter((item) => item.event_id === row.id && !item.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
+              if (row.kind === 'prescription') {
+                setCount(Math.max(1, pendingReminders.length));
+                if (pendingReminders[0]) setSchedule(new Date(new Date(pendingReminders[0].due_at).getTime() - new Date(pendingReminders[0].due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+                if (pendingReminders.length > 1) {
+                  const hours = Math.round((new Date(pendingReminders[1].due_at).getTime() - new Date(pendingReminders[0].due_at).getTime()) / 3600000);
+                  setIntervalHours(Math.max(1, Math.min(168, hours)));
+                }
+              }
+              setTab(row.kind); window.scrollTo(0, 0);
+            }}>Editar</button>
+            {row.file_path && <>
+              <button type="button" onClick={() => openFile(row).catch(fail)}>Ver / descargar</button>
+              <button type="button" onClick={() => share(row).catch(fail)}>Compartir 10 min</button>
+            </>}
+            {row.kind === 'appointment' && <button type="button" onClick={() => download('cita.ics', [
+              'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MedFamily//ES', 'BEGIN:VEVENT',
+              'UID:' + row.id + '@medfamily', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d{3}/g, ''),
+              'DTSTART:' + new Date(row.event_at).toISOString().replace(/[-:]|\.\d{3}/g, ''),
+              'SUMMARY:' + escapeIcs(row.title), 'END:VEVENT', 'END:VCALENDAR', '',
+            ].join('\r\n'), 'text/calendar')}>Exportar .ics</button>}
+          </article>)}
+          {!filtered.length && <p>No hay registros en esta vista.</p>}
+        </div>}
+      </>}
+
+      {(readonly || tab === 'alerts') && <div className="mf-clinic-list">
+        <h3>Recordatorios autorizados {readonly ? '(fichas asignadas)' : ''}</h3>
+        {!readonly && <label className="mf-inline-check"><input type="checkbox" checked={emailEnabled} disabled={emailBusy} onChange={(event) => setEmailPreference(event.target.checked)} /> Enviar recordatorios a mi correo electrónico</label>}
+        {!readonly && <p className="mf-help-note">El correo requiere desplegar la función send-reminders y configurar un proveedor de correo. Los avisos del navegador funcionan mientras esta pantalla está abierta.</p>}
+        <button type="button" onClick={async () => {
+          if (!('Notification' in window)) { setMsg('Este navegador no admite notificaciones.'); return; }
+          const permission = await Notification.requestPermission();
+          setNotify(permission === 'granted');
+          setMsg(permission === 'granted' ? 'Avisos del navegador activados mientras esta vista permanezca abierta.' : 'No se concedió permiso para notificaciones.');
+        }}>Activar avisos del navegador</button>
+        {reminders.map((reminder) => <article key={reminder.id}>
+          <h3>{reminder.label}</h3>
+          <p>{new Date(reminder.due_at).toLocaleString()} · {reminder.done ? 'Realizado' : new Date(reminder.due_at) < new Date() ? 'Vencido' : 'Programado'}</p>
+          {readonly && <small>Ficha autorizada: {reminder.member_id}</small>}
+          {!readonly && !reminder.done && <button type="button" onClick={async () => {
+            const result = await db.from('mf_reminders').update({ done: true }).eq('id', reminder.id);
+            if (result.error) fail(result.error); else refresh().catch(fail);
+          }}>Marcar realizado</button>}
+        </article>)}
+        {!reminders.length && <p>No hay recordatorios autorizados.</p>}
+      </div>}
+
+      {shared && <div className="mf-clinic-preview">
+        <h3>Enlace cifrado · 10 minutos</h3>
+        <p>Envía el enlace y la contraseña por canales separados. El enlace contiene una URL firmada temporal y dejará de funcionar al vencer.</p>
+        <label>Enlace<input readOnly value={shared.link} /></label>
+        <label>Contraseña<input readOnly value={shared.password} /></label>
+        <button type="button" onClick={() => setShared(null)}>Cerrar</button>
+      </div>}
+
+      {preview && <div className="mf-clinic-preview">
+        <button type="button" onClick={() => setPreview(null)}>Cerrar visor</button>
+        <a href={preview.url} target="_blank" rel="noreferrer">Abrir archivo original</a>
+        {preview.kind === 'pdf' ? <iframe title="Documento clínico PDF" src={preview.url} /> : <>
+          <label>Zoom<input type="range" min="1" max="3" step="0.1" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} /></label>
+          <label>Contraste<input type="range" min="50" max="200" value={contrast} onChange={(event) => setContrast(Number(event.target.value))} /></label>
+          <div className="mf-dicom-stage">
+            {preview.kind === 'dicom' ? <canvas ref={dicomCanvas} aria-label="Imagen DICOM monocromática" style={{ width: `${zoom * 100}%`, filter: `contrast(${contrast}%)` }} /> : <img alt="Estudio médico" src={preview.url} style={{ width: `${zoom * 100}%`, filter: `contrast(${contrast}%)` }} />}
+          </div>
+          {preview.kind === 'dicom' && <small>Visor DICOM básico · sintaxis {preview.dicom?.transferSyntax} · {preview.dicom?.width} × {preview.dicom?.height} px.</small>}
+        </>}
+      </div>}
+    </section>
+  );
 }
-function ReactFragment({k,v}:{k:string;v:string}){return <div><dt>{k}</dt><dd>{v||'—'}</dd></div>}

@@ -1,64 +1,152 @@
-# MedFamily — instalación en una cuenta nueva
+# MedFamily — sistema web familiar
 
-**Base de integración académica. No apta para datos médicos reales.** Conserva la interfaz original y amplía RF-02; reconstruye el esquema y las RPC de RF-03. Los módulos clínicos, auditoría completa y pruebas en Supabase siguen pendientes. No usar el proyecto de AlertaEdu ni el de Asoculsor.
+Aplicación React + TypeScript + Supabase para gestión familiar, roles, historial clínico, estudios, recetas, citas, recordatorios y reportes. El repositorio contiene el frontend, migraciones SQL, función Edge para avisos por correo y especificación OpenAPI de referencia.
 
-## 1. Supabase
-1. Inicia sesión con la cuenta institucional. Crea un proyecto independiente `medfamily` y guarda la contraseña de PostgreSQL de forma privada.
-2. SQL Editor → New query → pega TODO `supabase/01_INSTALAR_MEDFAMILY.sql` → Run una sola vez en el proyecto vacío. Después ejecuta `supabase/02_VERIFICAR.sql`. Deben aparecer cinco tablas con RLS y seis RPC `mf_...`. Si falla la instalación, no continúes con el frontend.
-3. En Connect o Project Settings → API Keys, copia Project URL y Publishable key (`sb_publishable_...`), o la legacy `anon` si corresponde. No usar `sb_secret_`, `service_role`, contraseña de PostgreSQL ni tokens de acceso en el frontend.
-4. Authentication: habilita registro por email, confirmación de correo y TOTP MFA; contraseña mínima de 12 caracteres. Para pruebas con usuarios autorizados, configura SMTP propio si el servicio de correo por defecto no permite enviarlas. En URL Configuration usa `http://127.0.0.1:5173/` durante pruebas y luego la URL exacta de Pages como Site URL; añade ambas a Redirect URLs.
+> **Uso académico / demostrativo.** No cargar historias clínicas reales hasta completar la evaluación de seguridad, privacidad, cumplimiento legal, disponibilidad, copias de respaldo y pruebas con el proyecto Supabase real. Este código no constituye certificación HIPAA/RGPD ni una garantía de SLA.
 
-## 2. VS Code y prueba local (Windows)
-Abre la carpeta `MedFamily` (la que contiene frontend y supabase). Necesitas Node.js 22 actualizado y Git. Desde PowerShell:
+## 1. Componentes
+
+- **Frontend:** React 19, TypeScript y Vite; despliegue estático con GitHub Pages.
+- **Identidad:** Supabase Auth, correo/contraseña y TOTP MFA (AAL2).
+- **Datos:** PostgreSQL y Row Level Security (RLS).
+- **Archivos:** bucket privado `mf-clinical`, carga directa mediante URL prefirmada, límite 50 MB.
+- **Roles:** administrador familiar, miembro con ficha vinculada y cuidador asignado a una ficha.
+- **Clínica:** diagnósticos, alergias, antecedentes, cirugías, estudios, recetas, citas, línea de tiempo, reportes y recordatorios.
+- **DICOM:** visor básico para imágenes monocromáticas, sin compresión, un fotograma y transferencia Little Endian. No admite todos los perfiles DICOM ni sustituye un visor radiológico clínico.
+- **Correo:** función Supabase Edge `send-reminders` + Resend + ejecución programada. Requiere configurar secretos y cron; la opción del usuario viene desactivada.
+- **Auditoría:** triggers y RPC para cambios y accesos seleccionados; registros visibles solo para el administrador propietario.
+
+## 2. SQL — identificar la base correcta
+
+**No ejecutes el instalador inicial sobre una base que ya tenga familias, usuarios o datos.** El archivo `01_INSTALAR_MEDFAMILY.sql` es exclusivamente para un proyecto Supabase nuevo y vacío.
+
+### Proyecto Supabase existente (caso habitual)
+
+1. Confirma que estás en el proyecto llamado MedFamily y que el Project URL coincide con `frontend/.env`.
+2. En SQL Editor ejecuta `supabase/03_ACTUALIZAR_CLINICA.sql` solo si todavía no está aplicada.
+3. Ejecuta `supabase/04_OPERACION_AUDITORIA_NOTIFICACIONES.sql` para añadir preferencias de correo, auditoría de accesos, cambios y soporte DICOM.
+4. Ejecuta `supabase/05_VERIFICAR_COMPLETO.sql` y revisa que las tablas, políticas, funciones y bucket estén presentes.
+5. No ejecutes `01_INSTALAR_MEDFAMILY.sql` en esta base. `02_VERIFICAR.sql` sirve para revisar la instalación inicial.
+
+### Proyecto completamente nuevo
+
+1. Crear un proyecto Supabase exclusivo para MedFamily.
+2. Ejecutar una sola vez `01_INSTALAR_MEDFAMILY.sql`.
+3. Ejecutar `03_ACTUALIZAR_CLINICA.sql` y luego `04_OPERACION_AUDITORIA_NOTIFICACIONES.sql`.
+4. Ejecutar `05_VERIFICAR_COMPLETO.sql`.
+
+Si cualquier migración devuelve un error, detenerse y conservar el mensaje completo. No ejecutar scripts de otros proyectos.
+
+## 3. Variables de entorno
+
+En `frontend`, copia `.env.example` a `.env` y configura:
+
+```env
+VITE_SUPABASE_URL=https://TU_PROJECT_REF.supabase.co
+VITE_SUPABASE_ANON_KEY=TU_CLAVE_PUBLICABLE
+```
+
+Usa únicamente la Publishable key (`sb_publishable_...`) o la clave legacy `anon`. Nunca uses `sb_secret_`, `service_role`, contraseña de PostgreSQL ni `RESEND_API_KEY` en el frontend. No subas `.env` a GitHub.
+
+## 4. Ejecutar localmente en Windows
+
+Requisitos: Node.js 22 LTS, npm y Git.
 
 ```powershell
 cd frontend
 Copy-Item .env.example .env
-code .env
-```
-
-Completa las dos variables con la URL nueva y la clave publicable. Guarda y ejecuta:
-
-```powershell
+# Edita .env con el Project URL y la clave publicable
 npm.cmd ci
+npm.cmd run build
 npm.cmd run dev
 ```
 
-Abre http://127.0.0.1:5173/. Crea una cuenta de prueba, confirma correo, configura TOTP, crea dos familias y registra/edita/desactiva integrantes ficticios. No compartas el QR TOTP. Prueba invitaciones con dos cuentas ficticias (cada usuario puede copiar su UUID; el dueño invita por UUID, no por correo). Comprueba los datos desde Table Editor. Detén Vite con Ctrl+C.
+Abre la URL local que indique Vite (por defecto `http://127.0.0.1:5173`). Habilita confirmación de correo y TOTP MFA en Supabase Auth. Configura la URL local en Authentication → URL Configuration mientras haces las pruebas.
 
-## 3. GitHub institucional
-Crea un repositorio vacío `medfamily` en la cuenta institucional. Si tienes permiso para publicar el código, GitHub Free requiere repositorio público para Pages; para privado revisa el plan. No incluyas datos, claves secretas ni respaldos. Invita a tu cuenta personal como colaboradora y acepta la invitación. No necesitas cambiar la cuenta de VS Code.
+## 5. Correo de recordatorios (opcional, requiere configuración externa)
 
-Desde la raíz del proyecto:
+El navegador puede mostrar avisos mientras la vista está abierta. Para correo cuando la página está cerrada:
+
+1. Crea/verifica un dominio de envío en Resend y obtén `RESEND_API_KEY`.
+2. Instala Supabase CLI y enlaza el proyecto correcto:
 
 ```powershell
-git init
-git branch -M main
-git config --local credential.useHttpPath true
-git config --local user.name "TU NOMBRE"
-git config --local user.email "TU CORREO"
-git remote add origin https://github.com/TU_CUENTA_INSTITUCIONAL/medfamily.git
-git add .
-git status --short
-git diff --cached --stat
-git commit -m "Base MedFamily con Supabase y GitHub Pages"
-git push -u origin main
+npx supabase login
+npx supabase link --project-ref TU_PROJECT_REF
 ```
 
-Antes del commit revisa que no aparezcan `.env`, `node_modules`, `dist`, claves ni datos reales. El nombre/correo del commit no autentican el push: si Git pide acceso, usa la cuenta autorizada. No uses `git push --force`.
+3. Genera una clave aleatoria larga para `REMINDER_CRON_SECRET` y configura los secretos (nunca en `frontend/.env`):
 
-## 4. Publicación automática
-En el repositorio, Settings → Secrets and variables → Actions → Variables → New repository variable. Crea `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con las mismas variables de la prueba local. Son valores públicos de cliente. Luego Settings → Pages → Source → GitHub Actions. En Actions, ejecuta `Publicar MedFamily` → Run workflow (main). Revisa que build y deploy estén verdes. Copia la URL que devuelve Pages y actualiza Site URL y Redirect URLs en Supabase Auth.
-
-El flujo publica cada push a main. El servidor Express incluido en el ZIP original queda como referencia, no se despliega; la web usa directamente la API REST y Auth de Supabase. Los registros se guardan en Supabase al usar la web, no por Git. Los cambios de estructura SQL y Edge Functions todavía requieren despliegue separado; no se ejecuta SQL automáticamente al hacer push.
-
-## 5. Actualizaciones
 ```powershell
+npx supabase secrets set REMINDER_CRON_SECRET=TU_SECRETO_LARGO RESEND_API_KEY=re_xxxxx RESEND_FROM_EMAIL="MedFamily <avisos@tu-dominio-verificado.com>"
+npx supabase functions deploy send-reminders --no-verify-jwt
+```
+
+`SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` se proporcionan al runtime de Edge Functions de Supabase. La función valida `REMINDER_CRON_SECRET` y envía un correo genérico sin datos clínicos. El usuario debe activar “Enviar recordatorios a mi correo” en el panel Recordatorios.
+
+4. En Supabase Database → Extensions, habilita `pg_cron`, `pg_net` y `vault` si están disponibles en tu proyecto. En SQL Editor guarda la URL y el mismo secreto en Vault (no pegues la clave de Resend aquí):
+
+```sql
+select vault.create_secret('https://TU_PROJECT_REF.supabase.co', 'medfamily_supabase_url');
+select vault.create_secret('EL_MISMO_REMINDER_CRON_SECRET', 'medfamily_reminder_cron_secret');
+```
+
+5. Programa la ejecución cada minuto. Si ya existe un trabajo con ese nombre, primero elimínalo desde Cron Jobs o ejecuta `select cron.unschedule(jobid) from cron.job where jobname='medfamily-send-reminders';`.
+
+```sql
+select cron.schedule(
+  'medfamily-send-reminders',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'medfamily_supabase_url') || '/functions/v1/send-reminders',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'medfamily_reminder_cron_secret')
+    ),
+    body := '{}'::jsonb
+  );
+  $$
+);
+```
+
+La disponibilidad de extensiones/cron depende del plan y la configuración de Supabase. Comprueba el historial de Cron y las ejecuciones de la función. Los correos se envían solo a la cuenta que creó el recordatorio y solo si activó la preferencia. Los recordatorios antiguos sin `created_by` no se envían por correo.
+
+## 6. GitHub Pages
+
+El workflow `.github/workflows/pages.yml` compila y publica `frontend/dist` al hacer push a `main`.
+
+1. En GitHub → Settings → Secrets and variables → Actions → Variables, crea `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con valores públicos.
+2. En Settings → Pages, selecciona GitHub Actions.
+3. Revisa que el workflow `Publicar MedFamily` termine correctamente.
+4. Copia la URL publicada y agrégala en Supabase Authentication → URL Configuration como Site URL y Redirect URL.
+
+Para actualizar:
+
+```powershell
+git status
 git add .
-git commit -m "Descripción del cambio"
+git commit -m "Actualizar MedFamily"
 git push
 ```
 
-Verifica Actions y la página. Si se actualiza SQL, prueba primero en una base de desarrollo; usa migraciones revisadas y aplica explícitamente al proyecto correcto. Nunca vuelvas a ejecutar el instalador inicial sobre una base con datos.
+Los cambios SQL y Edge Functions no se despliegan con `git push`; se aplican/despliegan por separado siguiendo las secciones anteriores.
 
-Consulta `ESTADO_REQUERIMIENTOS.md` y `PRUEBAS.md`. TypeScript fue comprobado con dependencias del ZIP. La compilación Vite completa no pudo comprobarse en Linux con las dependencias Windows aportadas; ejecuta `npm.cmd ci` y `npm.cmd run build` localmente. No se ejecutó el SQL en Supabase: no se ha creado ni conectado el nuevo proyecto institucional.
+## 7. Pruebas y documentación
+
+- `MANUAL_USUARIO.md`: instrucciones de uso por rol y módulo.
+- `MANUAL_TECNICO.md`: arquitectura, migraciones, seguridad, despliegue y monitoreo.
+- `ESTADO_REQUERIMIENTOS.md`: matriz RF-01…RF-18 y RNF-01…RNF-10 con limitaciones reales.
+- `PRUEBAS.md`: autenticación, roles, aislamiento y publicación.
+- `PRUEBAS_CLINICAS.md`: pruebas de los módulos clínicos, DICOM, correo y auditoría.
+- `GUIA_ACTUALIZACION.md`: actualización segura de una base existente.
+- `docs/openapi.yaml`: OpenAPI 3.0 de referencia para REST/RPC.
+- `supabase/05_VERIFICAR_COMPLETO.sql`: inspección de tablas, políticas, funciones y bucket.
+
+## 8. Límites conocidos
+
+- DICOM no significa compatibilidad universal: el visor incluido no admite imágenes comprimidas, multiframe, color ni secuencias de longitud indefinida.
+- La notificación por correo necesita Resend, dominio verificado, Edge Function, secretos y Cron. No queda activa solo por compilar el frontend.
+- El cierre de inactividad se aplica en el cliente; no reemplaza una política de expiración de sesión del servidor.
+- Rendimiento, SLA, backups, cifrado del proveedor, WCAG AA, escalabilidad y cumplimiento legal requieren evidencias externas.
+- No usar para diagnóstico, tratamiento ni almacenamiento de historias clínicas reales hasta completar una auditoría profesional y los requisitos regulatorios aplicables.

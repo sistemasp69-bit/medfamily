@@ -1,1 +1,38 @@
-.mf-clinical{display:grid;gap:16px;color:#18344a}.mf-clinical header,.mf-clinical form,.mf-clinical article,.mf-clinical details,.mf-clinic-preview{background:#fff;border:1px solid #d9e7e9;border-radius:14px;padding:18px}.mf-clinical header{display:flex;justify-content:space-between;align-items:center;gap:12px}.mf-clinical h2,.mf-clinical h3{margin:0 0 8px}.mf-clinical p{margin:8px 0}.mf-clinical nav{display:flex;flex-wrap:wrap;gap:8px}.mf-clinical button{background:#e8f4f3;color:#154d52;border:1px solid #acd4d2;border-radius:8px;padding:9px 12px;cursor:pointer;font:inherit;margin:2px}.mf-clinical button.selected,.mf-clinical button[type=submit]{background:#12656a;color:white}.mf-clinical button:disabled{opacity:.5;cursor:wait}.mf-clinical label{display:grid;gap:6px;margin:8px 0;font-weight:600;font-size:14px}.mf-clinical input,.mf-clinical select{width:100%;min-width:0;border:1px solid #9fb9c4;border-radius:8px;padding:10px;background:white;color:#18344a;font:inherit}.mf-clinic-grid,.mf-clinic-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}.mf-clinical dl{font-size:14px;overflow-wrap:anywhere}.mf-clinical dt{font-weight:600}.mf-clinical dd{margin:0 0 7px}.mf-clinic-preview iframe{width:100%;height:65vh;border:0}.mf-print{display:none}@media print{body>*{display:none!important}body>.mf-print{display:block!important;color:#000;font:12pt Arial} .mf-print h3{break-after:avoid}}@media(max-width:600px){.mf-clinical header{display:block}.mf-clinical form,.mf-clinical article{padding:12px}}
+.mf-clinical{display:grid;gap:16px;color:#18344a}
+.mf-clinical header,.mf-clinical form,.mf-clinical article,.mf-clinical details,.mf-clinic-preview,.mf-clinic-panel{background:#fff;border:1px solid #d9e7e9;border-radius:14px;padding:18px}
+.mf-clinical header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mf-clinical h2,.mf-clinical h3{margin:0 0 8px}
+.mf-clinical p{margin:8px 0}
+.mf-clinical nav{display:flex;flex-wrap:wrap;gap:8px}
+.mf-clinical button{background:#e8f4f3;color:#154d52;border:1px solid #acd4d2;border-radius:8px;padding:9px 12px;cursor:pointer;font:inherit;margin:2px}
+.mf-clinical button.selected,.mf-clinical button[type=submit]{background:#12656a;color:white}
+.mf-clinical button:disabled{opacity:.5;cursor:wait}
+.mf-clinical button:focus-visible,.mf-clinical a:focus-visible,.mf-clinical input:focus-visible,.mf-clinical select:focus-visible{outline:3px solid #2479b8;outline-offset:2px}
+.mf-clinical label{display:grid;gap:6px;margin:8px 0;font-weight:600;font-size:14px}
+.mf-clinical input,.mf-clinical select{width:100%;min-width:0;border:1px solid #9fb9c4;border-radius:8px;padding:10px;background:white;color:#18344a;font:inherit}
+.mf-clinic-grid,.mf-clinic-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.mf-clinical dl{font-size:14px;overflow-wrap:anywhere}
+.mf-clinical dt{font-weight:600}
+.mf-clinical dd{margin:0 0 7px}
+.mf-clinical .mf-inline-check{display:flex;grid-template-columns:auto 1fr;align-items:center;gap:10px}
+.mf-clinical .mf-inline-check input{width:18px;height:18px}
+.mf-clinic-preview iframe{width:100%;height:65vh;border:0}
+.mf-dicom-stage{max-height:70vh;overflow:auto;background:#101820;border-radius:10px;padding:10px;display:flex;justify-content:center;align-items:flex-start}
+.mf-dicom-stage canvas,.mf-dicom-stage img{height:auto;max-width:none;object-fit:contain;image-rendering:auto}
+.mf-print{display:none}
+@page{size:A4;margin:10mm}
+@media print{
+  body>*{display:none!important}
+  body>.mf-print{display:block!important;color:#111;font:10pt Arial,sans-serif}
+  .mf-print h1{font-size:18pt;margin:0 0 5mm}
+  .mf-print h2{font-size:14pt;margin:0 0 2mm}
+  .mf-print h3{font-size:11pt;margin:3mm 0 1mm;break-after:avoid}
+  .mf-print p{margin:1.5mm 0}
+  .mf-print ul{margin:0 0 2mm;padding-left:5mm}
+  .mf-print li{margin:1mm 0;overflow-wrap:anywhere}
+  .mf-print-meta{font-size:8pt;color:#333}
+  .mf-print-emergency{font-size:9pt;max-height:277mm;overflow:hidden;break-inside:avoid}
+  .mf-print-emergency img{float:right;margin-top:-25mm}
+  .mf-print-history h3{break-after:avoid}
+}
+@media(max-width:600px){.mf-clinical header{display:block}.mf-clinical form,.mf-clinical article,.mf-clinic-preview{padding:12px}.mf-clinical nav button{flex:1 1 42%}}
