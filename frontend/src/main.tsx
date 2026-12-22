@@ -15,7 +15,7 @@ import Clinical from './Clinical';
 import Share from './Share';
 // ===================================================
 // MEDFAMILY
-// RF-01: AUTENTICACION Y MFA
+// RF-01: AUTENTICACION POR CORREO CONFIRMADO
 // RF-02: GRUPOS E INTEGRANTES
 // RF-03: ROLES, INVITACIONES Y PERMISOS
 // ===================================================
@@ -25,8 +25,6 @@ type Mode =
   | 'register'
   | 'forgot'
   | 'reset'
-  | 'enroll'
-  | 'verify'
   | 'dashboard';
 
 type View =
@@ -145,15 +143,6 @@ function App() {
     useState('');
 
   const [password, setPassword] =
-    useState('');
-
-  const [otp, setOtp] =
-    useState('');
-
-  const [factorId, setFactorId] =
-    useState('');
-
-  const [qr, setQr] =
     useState('');
 
   // -------------------------------------------------
@@ -350,9 +339,6 @@ function App() {
     setShowMemberForm(false);
 
     setInviteUserId('');
-    setOtp('');
-    setQr('');
-    setFactorId('');
     setPassword('');
 
     setView('overview');
@@ -515,7 +501,7 @@ function App() {
   }
 
   // =================================================
-  // RF-01: COMPROBAR SESION Y MFA
+  // RF-01: COMPROBAR SESION Y CORREO CONFIRMADO
   // =================================================
 
   async function routeSession() {
@@ -535,56 +521,17 @@ function App() {
         return;
       }
 
-      setUser(currentUser);
-
-      const {
-        data: aal,
-        error: aalError,
-      } = await client.auth.mfa
-        .getAuthenticatorAssuranceLevel();
-
-      if (aalError) {
-        throw aalError;
-      }
-
-      if (
-        aal?.currentLevel === 'aal2'
-      ) {
-        setMode('dashboard');
-
-        await loadAccess();
-        await loadFamilies(
-          currentUser.id
-        );
-
+      if (!currentUser.email || !currentUser.email_confirmed_at) {
+        clearLocalData();
+        setMode('login');
+        setError('Confirma tu correo electrónico antes de ingresar a MedFamily.');
         return;
       }
 
-      const {
-        data: factors,
-        error: factorError,
-      } = await client.auth.mfa
-        .listFactors();
-
-      if (factorError) {
-        throw factorError;
-      }
-
-      const verifiedFactor =
-        factors?.totp?.find(
-          (item) =>
-            item.status === 'verified'
-        );
-
-      if (verifiedFactor) {
-        setFactorId(
-          verifiedFactor.id
-        );
-
-        setMode('verify');
-      } else {
-        setMode('enroll');
-      }
+      setUser(currentUser);
+      setMode('dashboard');
+      await loadAccess();
+      await loadFamilies(currentUser.id);
     } catch (problem) {
       showError(problem);
     }
@@ -687,7 +634,7 @@ function App() {
 
         setMode('login');
         setNotice(
-          'Cuenta creada. Revisa tu correo.'
+          'Revisa tu correo y pulsa Confirmar mi cuenta antes de iniciar sesión.'
         );
 
         return;
@@ -727,75 +674,6 @@ function App() {
       if (authError) {
         throw authError;
       }
-
-      await routeSession();
-    });
-  }
-
-  // =================================================
-  // RF-01: CONFIGURAR TOTP
-  // =================================================
-
-  async function enroll() {
-    const client = supabase;
-
-    if (!client) return;
-
-    await run(async () => {
-      const {
-        data,
-        error: authError,
-      } = await client.auth.mfa.enroll({
-        factorType: 'totp',
-        friendlyName: 'MedFamily',
-      });
-
-      if (authError) {
-        throw authError;
-      }
-
-      setFactorId(data.id);
-      setQr(data.totp.qr_code);
-    });
-  }
-
-  // =================================================
-  // RF-01: VERIFICAR TOTP
-  // =================================================
-
-  async function verify() {
-    const client = supabase;
-
-    if (!client) return;
-
-    await run(async () => {
-      const {
-        data: challenge,
-        error: challengeError,
-      } = await client.auth.mfa
-        .challenge({
-          factorId,
-        });
-
-      if (challengeError) {
-        throw challengeError;
-      }
-
-      const {
-        error: verifyError,
-      } = await client.auth.mfa
-        .verify({
-          factorId,
-          challengeId: challenge.id,
-          code: otp.trim(),
-        });
-
-      if (verifyError) {
-        throw verifyError;
-      }
-
-      setOtp('');
-      setQr('');
 
       await routeSession();
     });
@@ -1233,7 +1111,7 @@ function App() {
             <div className="mf-auth-benefits">
               <span>✓ Acceso protegido</span>
               <span>✓ Grupos separados</span>
-              <span>✓ MFA TOTP</span>
+              <span>✓ Correo confirmado</span>
             </div>
           </div>
 
@@ -1267,84 +1145,6 @@ function App() {
                   <input type="password" minLength={12} required autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/>
                 </label><button type="submit" className="mf-primary" disabled={busy}>Guardar contraseña</button>
               </form></>
-            ) : mode === 'enroll' ||
-              mode === 'verify' ? (
-              <>
-                <h2>
-                  {mode === 'enroll'
-                    ? 'Protege tu cuenta'
-                    : 'Verifica tu identidad'}
-                </h2>
-
-                <p>
-                  {mode === 'enroll'
-                    ? 'Configura tu aplicación autenticadora para continuar.'
-                    : 'Ingresa el código temporal de seis dígitos.'}
-                </p>
-
-                {mode === 'enroll' &&
-                  !qr && (
-                    <button
-                      type="button"
-                      className="mf-primary"
-                      disabled={busy}
-                      onClick={enroll}
-                    >
-                      Generar código QR
-                    </button>
-                  )}
-
-                {qr && (
-                  <img
-                    src={qr}
-                    className="mf-qr"
-                    alt="Código QR de configuración TOTP"
-                  />
-                )}
-
-                {(mode === 'verify' ||
-                  Boolean(qr)) && (
-                  <>
-                    <label>
-                      Código TOTP
-
-                      <input
-                        value={otp}
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        placeholder="000000"
-                        onChange={(event) =>
-                          setOtp(
-                            event.target.value
-                              .replace(/\D/g, '')
-                          )
-                        }
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      className="mf-primary"
-                      disabled={
-                        busy ||
-                        otp.length !== 6
-                      }
-                      onClick={verify}
-                    >
-                      Verificar código →
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  className="mf-text-btn"
-                  onClick={logout}
-                >
-                  Cerrar sesión
-                </button>
-              </>
             ) : (
               <>
                 <h2>
@@ -1480,7 +1280,7 @@ function App() {
 
             <div className="mf-security-note">
               🔒 Sesión con Supabase Auth
-              y autenticación MFA
+              y confirmación de correo electrónico
             </div>
           </div>
         </main>
@@ -1725,11 +1525,11 @@ function App() {
             </span>
 
             <strong>
-              AAL2
+              Correo
             </strong>
 
             <small>
-              MFA verificado
+              Correo verificado
             </small>
           </div>
         </div>
@@ -2731,7 +2531,7 @@ function App() {
 
             <div className="mf-top-actions">
               <span className="mf-protected">
-                ● MFA verificado
+                ● Correo verificado
               </span>
 
               <div className="mf-top-avatar">

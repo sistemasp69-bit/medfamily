@@ -250,7 +250,7 @@ export default function MemberLinks({
 
         <div className="mf-help-note">
           La vinculación requiere aceptación de la
-          cuenta invitada y TOTP. Es una función de
+          cuenta invitada con correo confirmado. Es una función de
           prueba y no sustituye la verificación legal
           de identidad.
         </div>
