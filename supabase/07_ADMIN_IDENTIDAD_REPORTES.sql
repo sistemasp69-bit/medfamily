@@ -106,6 +106,9 @@ end $$;
 drop trigger if exists mf_group_creation_v7 on public.families;
 create trigger mf_group_creation_v7 before insert on public.families for each row execute function medfamily_private.mf_group_creation_guard();
 
+-- Compatibilidad con instalaciones anteriores sin índice compuesto.
+create unique index if not exists mf_family_members_family_id_id_v7 on public.family_members(family_id,id);
+
 create table if not exists public.mf_invitations_v2 (
  id uuid primary key default gen_random_uuid(),
  family_id uuid not null references public.families(id) on delete cascade,

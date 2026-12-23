@@ -7,7 +7,7 @@ export type DirectoryRow = {user_id:string;code:string;username:string;email:str
 export type Invite = {id:string;family_id:string;family_name:string;member_name:string|null;recipient:string;role:string;status:string;incoming:boolean;created_at:string};
 type Member = {id:string;full_name:string;active:boolean};
 type Access = {id:string;family_id:string;user_id:string;role:string;status:string};
-export const roleLabel = (role: string|null) => role==='admin'?'Líder':role==='caregiver'?'Cuidador':role==='leader'?'Líder':role==='member'?'Integrante':'Sin grupo';
+export const roleLabel = (role: string|null) => role==='admin'?'Administrador familiar':role==='caregiver'?'Cuidador':role==='leader'?'Administrador familiar':role==='member'?'Miembro':'Sin grupo';
 export const stateLabel = (status:string|null) => (({active:'Activo',pending:'Pendiente',revoked:'Revocado',accepted:'Aceptada',cancelled:'Cancelada'} as Record<string,string>)[status||'']||'—');
 export const errorText = (e:unknown) => typeof e==='object' && e && 'message' in e ? String(e.message) : String(e);
 export async function allRows<T>(make:()=>any):Promise<T[]> {
@@ -27,7 +27,7 @@ export function IdentityCard({identity,email}:{identity:Identity;email:string}){
  const [msg,setMsg]=useState('');
  async function copy(value:string){try{await navigator.clipboard.writeText(value);setMsg('Copiado');}catch{setMsg('Selecciona y copia el identificador manualmente.');}}
  return <section className="mf-card mf-id-card">
-   <div><span className="mf-id-eyebrow">Mi identidad MedFamily</span><h3>{roleLabel(identity.account_kind)} {identity.is_global_admin?' · Administrador general':''}</h3><p>{email}</p></div>
+   <div><span className="mf-id-eyebrow">Mi identidad MedFamily</span><h3>{identity.is_global_admin?'Administrador general':roleLabel(identity.account_kind)}</h3><p>{email}</p></div>
    <div className="mf-id-data"><label>ID personal<strong>{identity.code}</strong></label><button type="button" onClick={()=>void copy(identity.code)}>Copiar ID</button></div>
    <div className="mf-id-data"><label>Usuario<strong>{identity.username}</strong></label><button type="button" onClick={()=>void copy(identity.username)}>Copiar usuario</button></div>
    <small>Comparte uno de estos datos con el líder de tu familia. La contraseña nunca se comparte. {msg}</small>

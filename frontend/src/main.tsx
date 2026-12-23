@@ -12,6 +12,7 @@ import { configured, supabase } from './supabase';
 import './style.css';
 import IdentityAccess, {IdentityCard, type Identity, rpc, allRows} from './IdentityAccess';
 import GlobalAdmin from './GlobalAdmin';
+import {LeaderRequestCard} from './LeaderAuthorization';
 import Clinical from './Clinical';
 import Share from './Share';
 // ===================================================
@@ -204,7 +205,12 @@ function App() {
   // Evita mostrar integrantes de un grupo anterior
   // cuando se cambia rápidamente de familia.
   const memberRequest = useRef(0);
+  const initialRouteUser = useRef('');
   const recovering = useRef(new URLSearchParams(location.hash.slice(1)).get('type')==='recovery');
+
+  const ownedFamilies = families.filter(f=>f.owner_id===user?.id);
+  const canCreateFamily = identity?.account_kind==='leader' && ownedFamilies.length===0;
+  const wantsLeader = user?.user_metadata?.mf_admin_requested===true;
 
   const isFamilyAdmin = Boolean(
     family &&
@@ -311,6 +317,7 @@ function App() {
 
   function clearLocalData() {
     memberRequest.current += 1;
+    initialRouteUser.current = '';
 
     setUser(null);
     setFamilies([]);
@@ -487,6 +494,13 @@ function App() {
       if (recovering.current) return;
       setIdentity(info);
       setUser(currentUser);
+      if(initialRouteUser.current!==currentUser.id){
+        initialRouteUser.current=currentUser.id;
+        if(!info.is_global_admin && !new URLSearchParams(location.search).has('mf_member')){
+          if(info.account_kind==='member')setView(currentUser.user_metadata?.mf_admin_requested===true?'groups':'permissions');
+          else setView('overview');
+        }
+      }
       setMode('dashboard');
       if (!info.is_global_admin) { await loadAccess(); await loadFamilies(currentUser.id); }
     } catch (problem) {
@@ -584,7 +598,7 @@ function App() {
         } = await client.auth.signUp({
           email: email.trim().toLowerCase(),
           password,
-          options: { data: {mf_account_kind: accountKind}, emailRedirectTo: new URL(import.meta.env.BASE_URL, location.href).href },
+          options: { data: {mf_account_kind:'member',mf_admin_requested:accountKind==='leader'}, emailRedirectTo: new URL(import.meta.env.BASE_URL, location.href).href },
         });
 
         if (authError) {
@@ -593,7 +607,7 @@ function App() {
 
         setMode('login');
         setNotice(
-          'Revisa tu correo y pulsa Confirmar mi cuenta antes de iniciar sesión.'
+          accountKind==='leader' ? 'Confirma tu correo e inicia sesión. MedFamily enviará tu solicitud al administrador general para que genere el código de seguridad.' : 'Revisa tu correo y pulsa Confirmar mi cuenta antes de iniciar sesión.'
         );
 
         return;
@@ -673,7 +687,8 @@ function App() {
     const client = supabase;
 
     if (!client || !user) return;
-    if (identity?.account_kind !== 'leader') {setError('Solo una cuenta líder puede crear familias.');return;}
+    if (identity?.account_kind !== 'leader') {setError('Solicita un código de seguridad al administrador general.');return;}
+    if (ownedFamilies.length>0) {setError('Ya tienes una familia. Añade integrantes en tu familia existente.');return;}
 
     const name = newGroup.trim();
 
@@ -973,7 +988,7 @@ function App() {
 
                 <p>
                   {mode === 'register'
-                    ? 'Crea una cuenta para organizar tus grupos familiares.'
+                    ? 'Elige si recibirás invitaciones o solicitarás autorización para administrar una familia.'
                     : mode === 'forgot'
                       ? 'Te enviaremos instrucciones de recuperación.'
                       : 'Inicia sesión para entrar a tu espacio familiar.'}
@@ -982,6 +997,13 @@ function App() {
                 <form
                   onSubmit={submitAuth}
                 >
+                  {mode === 'register' && <label>Tipo de cuenta
+                    <select value={accountKind} onChange={e=>setAccountKind(e.target.value as 'leader'|'member')}>
+                      <option value="member">Miembro · recibir invitaciones</option>
+                      <option value="leader">Administrador familiar · requiere autorización</option>
+                    </select>
+                    <small>{accountKind==='leader'?'Requiere un código de seguridad emitido por el administrador general después de confirmar tu correo.':'Entra a las familias que te inviten. El rol de cuidador se otorga al aceptar una invitación.'}</small>
+                  </label>}
                   <label>
                     Correo electrónico
 
@@ -999,13 +1021,7 @@ function App() {
                     />
                   </label>
 
-                  {mode === 'register' && <label>Tipo de cuenta
-                    <select value={accountKind} onChange={e=>setAccountKind(e.target.value as 'leader'|'member')}>
-                      <option value="member">Integrante · recibir invitaciones</option>
-                      <option value="leader">Líder · crear y administrar familias</option>
-                    </select>
-                    <small>El rol de cuidador se otorga al aceptar una invitación.</small>
-                  </label>}
+
                   {mode !== 'forgot' && (
                     <label>
                       Contraseña
@@ -1164,7 +1180,7 @@ function App() {
               [
                 'groups',
                 '▦',
-                'Grupos familiares',
+                'Mi familia',
               ],
               [
                 'permissions',
@@ -1262,9 +1278,7 @@ function App() {
             </h2>
 
             <p>
-              Administra tus grupos familiares
-              y controla quién puede participar
-              en cada uno.
+              Administra tu familia y consulta los espacios a los que te hayan invitado.
             </p>
 
             <button
@@ -1387,9 +1401,7 @@ function App() {
             <div className="mf-mini-groups">
               {families.length === 0 ? (
                 <p>
-                  Aún no tienes grupos.
-                  Puedes crear uno en la
-                  sección Grupos familiares.
+                  Aún no tienes una familia disponible. {identity?.account_kind==='leader'?'Crea tu familia desde Mi familia.':'Solicita una invitación al líder o revisa Roles y permisos.'}
                 </p>
               ) : (
                 families.map(
@@ -1513,11 +1525,10 @@ function App() {
         <section className="mf-card">
           <div className="mf-card-head">
             <div>
-              <h3>Mis grupos</h3>
+              <h3>Mi familia y accesos</h3>
 
               <p>
-                Cada grupo se administra
-                por separado.
+                Cada administrador familiar puede crear una sola familia. Las familias compartidas aparecen al aceptar una invitación.
               </p>
             </div>
 
@@ -1580,62 +1591,24 @@ function App() {
               </b>
 
               <p>
-                Crea tu primer grupo.
+                {identity?.account_kind==='leader'?'Crea tu familia.':'Espera una invitación del administrador familiar.'}
               </p>
             </div>
           )}
         </section>
 
-        <section className="mf-card">
-          <div className="mf-card-head">
-            <div>
-              <h3>
-                Crear nuevo grupo
-              </h3>
-
-              <p>
-                Por ejemplo:
-                Familia de primos.
-              </p>
-            </div>
-          </div>
-
-          {identity?.account_kind === 'leader' ? (
-          <form
-            className="mf-form"
-            onSubmit={createGroup}
-          >
-            <label>
-              Nombre del grupo
-
-              <input
-                required
-                minLength={2}
-                maxLength={100}
-                value={newGroup}
-                placeholder="Ej. Familia de abuelos"
-                onChange={(event) =>
-                  setNewGroup(
-                    event.target.value
-                  )
-                }
-              />
-            </label>
-
-            <button
-              type="submit"
-              className="mf-primary"
-              disabled={busy}
-            >
-              + Crear grupo
-            </button>
+        {canCreateFamily && <section className="mf-card">
+          <div className="mf-card-head"><div><h3>Crear mi familia</h3><p>Podrás crear una sola familia y añadir a sus integrantes desde Roles y permisos.</p></div></div>
+          <form className="mf-form" onSubmit={createGroup}>
+            <label>Nombre de la familia<input required minLength={2} maxLength={100} value={newGroup} placeholder="Ej. Familia Bermeo" onChange={event=>setNewGroup(event.target.value)}/></label>
+            <button type="submit" className="mf-primary" disabled={busy}>Crear mi familia</button>
           </form>
-          ) : <p>Tu cuenta es de integrante. Comparte tu ID con el líder para recibir una invitación.</p>}
-
-          <div className="mf-help-note">
-            Al crear un grupo, su líder administra los integrantes, roles e invitaciones.
-          </div>
-        </section>
+        </section>}
+        {ownedFamilies.length>0&&<section className="mf-card"><h3>Tu familia ya está creada</h3><p>No necesitas crear otra familia para añadir participantes. Selecciona la tuya y abre Roles y permisos.</p>
+          {ownedFamilies.length>1&&<p className="mf-help-note">Tienes {ownedFamilies.length} familias creadas antes de la nueva regla. Se conservan para proteger sus datos; no puedes crear más.</p>}
+          <button type="button" className="mf-primary" onClick={()=>{void chooseGroup(ownedFamilies.find(f=>f.id===family?.id)||ownedFamilies[0]);setView('permissions');}}>Invitar a mi familia</button>
+        </section>}
+        {identity?.account_kind==='member'&&<LeaderRequestCard autoRequest={wantsLeader} onAuthorized={async()=>{await routeSession();}}/>}
       </div>
     );
   }
@@ -2028,17 +2001,17 @@ function App() {
                     : view === 'members'
                       ? 'Integrantes familiares'
                       : view === 'groups'
-                        ? 'Tus espacios familiares'
+                        ? 'Mi familia y accesos'
                         : view === 'clinical' ? 'Centro médico' : 'Acceso y permisos'}
                 </h1>
 
                 <p>
                   {view === 'overview'
-                    ? 'Organiza grupos independientes y protege sus accesos.'
+                    ? 'Organiza tu familia y protege sus accesos.'
                     : view === 'members'
                       ? 'Consulta y administra los integrantes autorizados.'
                       : view === 'groups'
-                        ? 'Crea y selecciona tus grupos familiares.'
+                        ? 'Administra una sola familia propia y consulta las invitaciones recibidas.'
                         : view === 'clinical' ? 'Gestiona los registros autorizados.' : 'Comparte tu ID, invita integrantes y administra permisos.'}
                 </p>
               </div>

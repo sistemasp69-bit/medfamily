@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {supabase} from './supabase';
 import Clinical from './Clinical';
+import {LeaderRequestsAdmin} from './LeaderAuthorization';
 import {allRows,DirectoryRow,Identity,IdentityCard,Invite,roleLabel,stateLabel,errorText} from './IdentityAccess';
 const db=supabase!;
 type Family={id:string;name:string;owner_id:string};
@@ -12,7 +13,7 @@ type Access={id:string;family_id:string;user_id:string;role:string;status:string
 export default function GlobalAdmin({identity,email,logout,changePassword}:{identity:Identity;email:string;logout:()=>Promise<void>;changePassword:()=>void}){
  const [families,setFamilies]=useState<Family[]>([]),[members,setMembers]=useState<Member[]>([]),[events,setEvents]=useState<Event[]>([]),[accounts,setAccounts]=useState<DirectoryRow[]>([]),[invites,setInvites]=useState<Invite[]>([]),[access,setAccess]=useState<Access[]>([]);
  const [links,setLinks]=useState<Link[]>([]),[assignments,setAssignments]=useState<Assignment[]>([]);
- const [selected,setSelected]=useState(''),[query,setQuery]=useState(''),[tab,setTab]=useState<'families'|'accounts'|'invites'>('families'),[busy,setBusy]=useState(true),[error,setError]=useState('');
+ const [selected,setSelected]=useState(''),[query,setQuery]=useState(''),[tab,setTab]=useState<'families'|'accounts'|'invites'|'leader_requests'>('families'),[busy,setBusy]=useState(true),[error,setError]=useState('');
  async function load(){setBusy(true);setError('');try{
  const [f,m,e,a,i,x,l,c]=await Promise.all([
  allRows<Family>(()=>db.from('families').select('id,name,owner_id').order('id')),
@@ -35,8 +36,9 @@ export default function GlobalAdmin({identity,email,logout,changePassword}:{iden
  <IdentityCard identity={identity} email={email}/>
  {error&&<p className="mf-message error">{error}</p>}{busy&&<p role="status">Cargando información global…</p>}
  <div className="mf-global-stats">{[['Grupos',families.length],['Integrantes',members.length],['Cuentas',accounts.length],['Registros clínicos',events.length],['Documentos adjuntos',events.filter(e=>e.file_path).length],['Correos confirmados',accounts.filter(a=>a.confirmed).length]].map(([label,n])=><div key={label}><span>{label}</span><strong>{busy?'…':n}</strong></div>)}</div>
- <nav className="mf-id-switch">{([['families','Familias'],['accounts','Cuentas y verificación'],['invites','Invitaciones']] as const).map(([v,l])=><button key={v} aria-pressed={tab===v} onClick={()=>{setTab(v);setQuery('');}}>{l}</button>)}</nav>
- <label className="mf-global-search">Buscar<input placeholder={tab==='families'?'Familia o líder':tab==='accounts'?'Correo, usuario o ID':'Familia, destinatario o estado'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+ <nav className="mf-id-switch">{([['families','Familias'],['accounts','Cuentas y verificación'],['invites','Invitaciones'],['leader_requests','Solicitudes de administrador']] as const).map(([v,l])=><button key={v} aria-pressed={tab===v} onClick={()=>{setTab(v);setQuery('');}}>{l}</button>)}</nav>
+ {tab!=='leader_requests'&&<label className="mf-global-search">Buscar<input placeholder={tab==='families'?'Familia o líder':tab==='accounts'?'Correo, usuario o ID':'Familia, destinatario o estado'} value={query} onChange={e=>setQuery(e.target.value)}/></label>}
+ {tab==='leader_requests'&&<LeaderRequestsAdmin/>}
  {tab==='families'&&<>
  <div className="mf-global-groups">{families.filter(f=>match(f.name+' '+(person(f.owner_id)?.username||''))).map(f=><button key={f.id} className={selected===f.id?'mf-global-group selected':'mf-global-group'} onClick={()=>setSelected(f.id)}><strong>{f.name}</strong><span>Líder: {person(f.owner_id)?.username||'Cuenta anterior'}</span><small>{members.filter(m=>m.family_id===f.id).length} integrantes · {access.filter(a=>a.family_id===f.id&&a.status==='active'&&a.user_id!==f.owner_id).length+1} cuentas activas</small></button>)}</div>
  {group&&<section className="mf-card"><h2>{group.name}</h2><p>{groupMembers.length} integrantes · {groupEvents.length} registros · {groupEvents.filter(e=>e.file_path).length} documentos</p><div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Integrante</th><th>Parentesco</th><th>Fecha de nacimiento</th><th>Grupo sanguíneo</th><th>Estado</th><th>Cuenta asociada y cuidadores</th><th>Registros</th></tr></thead><tbody>{groupMembers.map(m=><tr key={m.id}><td>{m.full_name}</td><td>{m.relationship}</td><td>{m.birth_date}</td><td>{m.blood_type}</td><td>{m.active?'Activo':'Inactivo'}</td><td>{links.filter(l=>l.member_id===m.id&&l.status!=='revoked').map(l=><div key={l.id}>{person(l.user_id)?.username||'Cuenta anterior'} · {l.status==='verified'?'Verificada':'Pendiente'}</div>)}{assignments.filter(c=>c.member_id===m.id).map(c=><div key={c.user_id}>Cuidador: {person(c.user_id)?.username||'Cuenta anterior'}</div>)}</td><td>{groupEvents.filter(e=>e.member_id===m.id).length}</td></tr>)}</tbody></table></div>
