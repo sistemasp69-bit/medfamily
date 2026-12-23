@@ -10,7 +10,8 @@ import type { User } from '@supabase/supabase-js';
 
 import { configured, supabase } from './supabase';
 import './style.css';
-import MemberLinks from './MemberLinks';
+import IdentityAccess, {IdentityCard, type Identity, rpc, allRows} from './IdentityAccess';
+import GlobalAdmin from './GlobalAdmin';
 import Clinical from './Clinical';
 import Share from './Share';
 // ===================================================
@@ -100,15 +101,13 @@ const bloodTypes = [
   'AB-',
 ];
 
-const uuidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function initials(value: string) {
   return value.trim().charAt(0).toUpperCase() || '?';
 }
 
 function roleName(role: string) {
-  if (role === 'admin') return 'Administrador';
+  if (role === 'admin') return 'Líder de familia';
   if (role === 'member') return 'Miembro familiar';
   if (role === 'caregiver') return 'Cuidador';
   return 'Sin rol';
@@ -198,16 +197,14 @@ function App() {
   const [accessList, setAccessList] =
     useState<FamilyAccess[]>([]);
 
-  const [inviteUserId, setInviteUserId] =
-    useState('');
-
-  const [inviteRole, setInviteRole] =
-    useState<'member' | 'caregiver'>('member');
+  const [inviteMemberId,setInviteMemberId]=useState('');
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [accountKind, setAccountKind] = useState<'leader'|'member'>('member');
 
   // Evita mostrar integrantes de un grupo anterior
   // cuando se cambia rápidamente de familia.
   const memberRequest = useRef(0);
-  const recovering = useRef(false);
+  const recovering = useRef(new URLSearchParams(location.hash.slice(1)).get('type')==='recovery');
 
   const isFamilyAdmin = Boolean(
     family &&
@@ -226,19 +223,6 @@ function App() {
     isFamilyAdmin
       ? 'admin'
       : currentAccess?.role || null;
-
-  const pendingInvitations =
-    accessList.filter(
-      (entry) =>
-        entry.user_id === user?.id &&
-        entry.status === 'pending'
-    );
-
-  const familyAccessList =
-    accessList.filter(
-      (entry) =>
-        entry.family_id === family?.id
-    );
 
   const activeMembers =
     members.filter((member) => member.active);
@@ -338,7 +322,8 @@ function App() {
     setEditingId(null);
     setShowMemberForm(false);
 
-    setInviteUserId('');
+    setIdentity(null);
+    setInviteMemberId('');
     setPassword('');
 
     setView('overview');
@@ -353,22 +338,7 @@ function App() {
 
     if (!client) return;
 
-    const {
-      data,
-      error: requestError,
-    } = await client
-      .from('family_access')
-      .select(
-        'id,family_id,user_id,role,status'
-      );
-
-    if (requestError) {
-      throw requestError;
-    }
-
-    setAccessList(
-      (data || []) as FamilyAccess[]
-    );
+    setAccessList(await allRows<FamilyAccess>(()=>client.from('family_access').select('id,family_id,user_id,role,status').order('id')));
   }
 
   // =================================================
@@ -452,23 +422,7 @@ function App() {
     try {
       // RLS decide qué grupos son visibles.
       // Incluye grupos propios y compartidos activos.
-      const {
-        data,
-        error: requestError,
-      } = await client
-        .from('families')
-        .select('id,name,owner_id')
-        .order(
-          'created_at',
-          { ascending: true }
-        );
-
-      if (requestError) {
-        throw requestError;
-      }
-
-      const groups =
-        (data || []) as Family[];
+      const groups = await allRows<Family>(()=>client.from('families').select('id,name,owner_id').order('created_at').order('id'));
 
       setFamilies(groups);
 
@@ -515,6 +469,7 @@ function App() {
         error: userError,
       } = await client.auth.getUser();
 
+      if (recovering.current) return;
       if (userError || !currentUser) {
         clearLocalData();
         setMode('login');
@@ -528,10 +483,12 @@ function App() {
         return;
       }
 
+      const info = await rpc('mf_sync_identity') as Identity;
+      if (recovering.current) return;
+      setIdentity(info);
       setUser(currentUser);
       setMode('dashboard');
-      await loadAccess();
-      await loadFamilies(currentUser.id);
+      if (!info.is_global_admin) { await loadAccess(); await loadFamilies(currentUser.id); }
     } catch (problem) {
       showError(problem);
     }
@@ -621,11 +578,13 @@ function App() {
         return;
       }
       if (mode === 'register') {
+        if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email.trim())) throw new Error('Escribe un correo completo, por ejemplo nombre@gmail.com.');
         const {
           error: authError,
         } = await client.auth.signUp({
-          email,
+          email: email.trim().toLowerCase(),
           password,
+          options: { data: {mf_account_kind: accountKind}, emailRedirectTo: new URL(import.meta.env.BASE_URL, location.href).href },
         });
 
         if (authError) {
@@ -714,6 +673,7 @@ function App() {
     const client = supabase;
 
     if (!client || !user) return;
+    if (identity?.account_kind !== 'leader') {setError('Solo una cuenta líder puede crear familias.');return;}
 
     const name = newGroup.trim();
 
@@ -775,6 +735,7 @@ function App() {
     setNotice('');
 
     setFamily(group);
+    setInviteMemberId('');
     setMembers([]);
     setShowMemberForm(false);
     setEditingId(null);
@@ -851,16 +812,18 @@ function App() {
       const query = editingId
         ? client.from('family_members').update(payload).eq('id', editingId).eq('family_id', targetFamilyId)
         : client.from('family_members').insert({...payload, family_id: targetFamilyId});
-      const {error: saveError} = await query.select('id').single();
+      const {data: savedMember,error: saveError} = await query.select('id').single();
       if (saveError) throw saveError;
       await loadMembers(family, user.id);
       setMemberForm(initialMember);
       setEditingId(null);
       setShowMemberForm(false);
 
-      setNotice(
-        'Integrante guardado en Supabase.'
-      );
+      const submitter=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;
+      if(submitter?.value==='invite' && savedMember){
+        setInviteMemberId(savedMember.id);setView('permissions');
+        setNotice('Ficha guardada. Completa el correo y la contraseña inicial, o invita por ID.');
+      }else setNotice('Integrante guardado correctamente.');
     });
   }
 
@@ -927,153 +890,6 @@ function App() {
 
   // =================================================
   // RF-03: ENVIAR INVITACION
-  // =================================================
-
-  async function inviteUser(
-    event: React.FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
-
-    const client = supabase;
-
-    if (
-      !client ||
-      !family ||
-      !isFamilyAdmin
-    ) {
-      setError(
-        'No tienes permisos para invitar.'
-      );
-
-      return;
-    }
-
-    const targetUserId =
-      inviteUserId.trim();
-
-    if (
-      !uuidPattern.test(targetUserId)
-    ) {
-      setError(
-        'Introduce un UUID válido.'
-      );
-
-      return;
-    }
-
-    const targetFamilyId =
-      family.id;
-
-    await run(async () => {
-      const {
-        error: inviteError,
-      } = await client.rpc(
-        'mf_invite_user',
-        {
-          p_family_id:
-            targetFamilyId,
-          p_user_id:
-            targetUserId,
-          p_role:
-            inviteRole,
-        }
-      );
-
-      if (inviteError) {
-        throw inviteError;
-      }
-
-      setInviteUserId('');
-
-      await loadAccess();
-
-      setNotice(
-        'Invitación enviada. La otra cuenta debe aceptarla.'
-      );
-    });
-  }
-
-  // =================================================
-  // RF-03: ACEPTAR INVITACION
-  // =================================================
-
-  async function acceptInvitation(
-    invitationId: string
-  ) {
-    const client = supabase;
-
-    if (!client || !user) return;
-
-    await run(async () => {
-      const {
-        error: acceptError,
-      } = await client.rpc(
-        'mf_accept_invite',
-        {
-          p_invitation_id:
-            invitationId,
-        }
-      );
-
-      if (acceptError) {
-        throw acceptError;
-      }
-
-      await loadAccess();
-      await loadFamilies(user.id);
-
-      setNotice(
-        'Invitación aceptada correctamente.'
-      );
-    });
-  }
-
-  // =================================================
-  // RF-03: REVOCAR ACCESO
-  // =================================================
-
-  async function revokeAccess(
-    accessId: string
-  ) {
-    const client = supabase;
-
-    if (
-      !client ||
-      !family ||
-      !isFamilyAdmin
-    ) {
-      setError(
-        'No puedes revocar este acceso.'
-      );
-
-      return;
-    }
-
-    await run(async () => {
-      const {
-        error: revokeError,
-      } = await client.rpc(
-        'mf_revoke_access',
-        {
-          p_access_id:
-            accessId,
-        }
-      );
-
-      if (revokeError) {
-        throw revokeError;
-      }
-
-      await loadAccess();
-
-      setNotice(
-        'Acceso revocado correctamente.'
-      );
-    });
-  }
-
-  // =================================================
-  // PANTALLA DE AUTENTICACION
   // =================================================
 
   function renderAuthentication() {
@@ -1143,7 +959,7 @@ function App() {
               <><h2>Nueva contraseña</h2><form onSubmit={submitAuth}>
                 <label>Contraseña nueva (mínimo 12 caracteres)
                   <input type="password" minLength={12} required autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/>
-                </label><button type="submit" className="mf-primary" disabled={busy}>Guardar contraseña</button>
+                </label><button type="submit" className="mf-primary" disabled={busy}>Guardar contraseña</button><button type="button" onClick={()=>{recovering.current=false;void logout();}}>Cancelar y volver al login</button>
               </form></>
             ) : (
               <>
@@ -1183,6 +999,13 @@ function App() {
                     />
                   </label>
 
+                  {mode === 'register' && <label>Tipo de cuenta
+                    <select value={accountKind} onChange={e=>setAccountKind(e.target.value as 'leader'|'member')}>
+                      <option value="member">Integrante · recibir invitaciones</option>
+                      <option value="leader">Líder · crear y administrar familias</option>
+                    </select>
+                    <small>El rol de cuidador se otorga al aceptar una invitación.</small>
+                  </label>}
                   {mode !== 'forgot' && (
                     <label>
                       Contraseña
@@ -1362,6 +1185,7 @@ function App() {
                 }
                 onClick={() => {
                   setView(id);
+                  if(id!=='permissions')setInviteMemberId('');
                   setError('');
                   setNotice('');
                 }}
@@ -1403,6 +1227,7 @@ function App() {
             </div>
           </div>
 
+          <button type="button" className="mf-side-logout" onClick={()=>{recovering.current=true;setPassword('');setMode('reset');}}>Cambiar contraseña</button>
           <button
             type="button"
             className="mf-side-logout"
@@ -1423,6 +1248,7 @@ function App() {
   function renderOverview() {
     return (
       <>
+        {identity && <IdentityCard identity={identity} email={user?.email||''}/>}
         <section className="mf-hero-banner">
           <div>
             <span>
@@ -1774,6 +1600,7 @@ function App() {
             </div>
           </div>
 
+          {identity?.account_kind === 'leader' ? (
           <form
             className="mf-form"
             onSubmit={createGroup}
@@ -1803,11 +1630,10 @@ function App() {
               + Crear grupo
             </button>
           </form>
+          ) : <p>Tu cuenta es de integrante. Comparte tu ID con el líder para recibir una invitación.</p>}
 
           <div className="mf-help-note">
-            ⓘ Los grupos se guardan
-            en Supabase. Al crear uno,
-            tú eres su propietario.
+            Al crear un grupo, su líder administra los integrantes, roles e invitaciones.
           </div>
         </section>
       </div>
@@ -1873,11 +1699,7 @@ function App() {
                 )}
               </b>
               .
-              El directorio completo
-              está restringido por ahora.
-              Las autorizaciones específicas
-              se implementarán en
-              los siguientes módulos.
+              El directorio completo está reservado al líder. Consulta tu ficha o recordatorios autorizados desde Centro médico.
             </div>
           )}
 
@@ -2004,8 +1826,9 @@ function App() {
                 className="mf-primary"
                 disabled={busy}
               >
-                Guardar en Supabase →
+                Guardar ficha
               </button>
+              <button type="submit" value="invite" disabled={busy} className="mf-primary">Guardar e invitar / crear cuenta →</button>
             </form>
           )}
 
@@ -2152,362 +1975,11 @@ function App() {
   // =================================================
 
   function renderPermissions() {
-    return (
-      <>
-        <section className="mf-card">
-          <div className="mf-card-head">
-            <div>
-              <h3>
-                Administración de permisos
-              </h3>
-
-              <p>
-                Control de cuentas y
-                grupos familiares.
-              </p>
-            </div>
-
-            <span className="mf-count">
-              RF-03
-            </span>
-          </div>
-
-          <div className="mf-role-grid">
-            <div>
-              <span>♛</span>
-
-              <b>
-                Administrador
-              </b>
-
-              <p>
-                Es propietario del grupo.
-                Puede registrar integrantes
-                y gestionar invitaciones.
-              </p>
-            </div>
-
-            <div>
-              <span>♙</span>
-
-              <b>
-                Miembro familiar
-              </b>
-
-              <p>
-                Participa en un grupo.
-                El acceso clínico requiere
-                autorización específica.
-              </p>
-            </div>
-
-            <div>
-              <span>♡</span>
-
-              <b>
-                Cuidador
-              </b>
-
-              <p>
-                Cuenta independiente
-                vinculada al grupo.
-                No tiene acceso automático
-                a datos médicos.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* INVITACIONES RECIBIDAS */}
-
-        <section className="mf-card mf-section-space">
-          <div className="mf-card-head">
-            <div>
-              <h3>
-                Invitaciones recibidas
-              </h3>
-
-              <p>
-                Acepta invitaciones
-                destinadas a tu cuenta.
-              </p>
-            </div>
-
-            <span className="mf-count">
-              {pendingInvitations.length}
-            </span>
-          </div>
-
-          {pendingInvitations.length === 0 ? (
-            <div className="mf-help-note">
-              No tienes invitaciones
-              pendientes.
-            </div>
-          ) : (
-            <div className="mf-access-list">
-              {pendingInvitations.map(
-                (invitation) => (
-                  <div
-                    className="mf-access-item"
-                    key={invitation.id}
-                  >
-                    <div className="mf-access-avatar">
-                      ✉
-                    </div>
-
-                    <div className="mf-access-info">
-                      <b>
-                        Invitación familiar
-                      </b>
-
-                      <small>
-                        Grupo:{' '}
-                        {invitation.family_id
-                          .slice(0, 8)}
-                        ...
-                      </small>
-
-                      <small>
-                        Rol:{' '}
-                        {roleName(
-                          invitation.role
-                        )}
-                      </small>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="mf-primary small"
-                      disabled={busy}
-                      onClick={() =>
-                        void acceptInvitation(
-                          invitation.id
-                        )
-                      }
-                    >
-                      Aceptar
-                    </button>
-                  </div>
-                )
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* ADMINISTRACION DEL GRUPO */}
-
-        {family && (
-          <section className="mf-card mf-section-space">
-            <div className="mf-card-head">
-              <div>
-                <h3>
-                  {family.name}
-                </h3>
-
-                <p>
-                  Tu rol:{' '}
-                  <b>
-                    {roleName(
-                      currentRole || ''
-                    )}
-                  </b>
-                </p>
-              </div>
-
-              <span className="mf-count">
-                {isFamilyAdmin
-                  ? 'Propietario'
-                  : 'Compartido'}
-              </span>
-            </div>
-
-            {isFamilyAdmin ? (
-              <>
-                <h3>
-                  Invitar una cuenta
-                </h3>
-
-                <p className="mf-section-description">
-                  Utiliza el UUID de una
-                  cuenta de prueba registrada
-                  en Supabase Authentication.
-                  La invitación requiere
-                  aceptación.
-                </p>
-
-                <form
-                  className="mf-member-form"
-                  onSubmit={inviteUser}
-                >
-                  <div className="mf-form-grid">
-                    <label>
-                      UUID del usuario
-
-                      <input
-                        type="text"
-                        required
-                        value={inviteUserId}
-                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                        onChange={(event) =>
-                          setInviteUserId(
-                            event.target.value
-                          )
-                        }
-                      />
-                    </label>
-
-                    <label>
-                      Rol del invitado
-
-                      <select
-                        value={inviteRole}
-                        onChange={(event) =>
-                          setInviteRole(
-                            event.target.value as
-                              'member' | 'caregiver'
-                          )
-                        }
-                      >
-                        <option value="member">
-                          Miembro
-                        </option>
-
-                        <option value="caregiver">
-                          Cuidador
-                        </option>
-                      </select>
-                    </label>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="mf-primary"
-                    disabled={busy}
-                  >
-                    + Enviar invitación
-                  </button>
-                </form>
-
-                <h3>
-                  Cuentas vinculadas
-                </h3>
-
-                <div className="mf-access-list">
-                  {familyAccessList.map(
-                    (entry) => (
-                      <div
-                        className="mf-access-item"
-                        key={entry.id}
-                      >
-                        <div className="mf-access-avatar">
-                          {entry.role === 'admin'
-                            ? '♛'
-                            : entry.role === 'member'
-                              ? '♙'
-                              : '♡'}
-                        </div>
-
-                        <div className="mf-access-info">
-                          <b>
-                            {roleName(
-                              entry.role
-                            )}
-                          </b>
-
-                          <small>
-                            Usuario:{' '}
-                            {entry.user_id
-                              .slice(0, 8)}
-                            ...
-                          </small>
-
-                          <small>
-                            Estado:{' '}
-                            {statusName(
-                              entry.status
-                            )}
-                          </small>
-                        </div>
-
-                        {entry.user_id !==
-                          family.owner_id &&
-                          entry.status !==
-                            'revoked' && (
-                            <button
-                              type="button"
-                              className="mf-revoke-btn"
-                              disabled={busy}
-                              onClick={() =>
-                                void revokeAccess(
-                                  entry.id
-                                )
-                              }
-                            >
-                              Revocar
-                            </button>
-                          )}
-                      </div>
-                    )
-                  )}
-                </div>
-
-                {familyAccessList.length === 0 && (
-                  <div className="mf-help-note">
-                    No se pudieron mostrar
-                    membresías de este grupo.
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="mf-help-note">
-                Esta cuenta participa
-                como{' '}
-                <b>
-                  {roleName(
-                    currentRole || ''
-                  )}
-                </b>
-                .
-                No puedes enviar
-                invitaciones ni modificar
-                integrantes.
-              </div>
-            )}
-          </section>
-        )}
-        
-{/* ==========================================
-    RF-03 - VINCULACIÓN DE CUENTAS
-========================================== */}
-
-<MemberLinks
-  userId={user?.id || ''}
-  familyId={family?.id || null}
-  familyName={family?.name || 'Sin grupo'}
-  isOwner={isFamilyAdmin}
-  members={members}
-  accessList={accessList}
-/>
-
-
-        <div className="mf-help-note mf-section-space">
-          🔒 Las invitaciones y
-          revocaciones se comprueban
-          mediante funciones seguras
-          de Supabase.
-
-          Los permisos clínicos,
-          consentimientos de adultos
-          y alertas de cuidadores
-          aún están pendientes.
-        </div>
-      </>
-    );
+    if (!identity || !user) return <p>Cargando identidad...</p>;
+    return <IdentityAccess key={user.id+':'+(family?.id||'none')} identity={identity} email={user.email||''} userId={user.id}
+      familyId={family?.id} isLeader={isFamilyAdmin} members={members} access={accessList} initialMemberId={inviteMemberId}
+      refresh={async()=>{await loadAccess();await loadFamilies(user.id,family?.id);}}/>;
   }
-
-  // =================================================
-  // DASHBOARD COMPLETO
-  // =================================================
 
   function renderDashboard() {
     return (
@@ -2567,7 +2039,7 @@ function App() {
                       ? 'Consulta y administra los integrantes autorizados.'
                       : view === 'groups'
                         ? 'Crea y selecciona tus grupos familiares.'
-                        : view === 'clinical' ? 'Gestiona los registros autorizados.' : 'Gestiona invitaciones y cuentas vinculadas.'}
+                        : view === 'clinical' ? 'Gestiona los registros autorizados.' : 'Comparte tu ID, invita integrantes y administra permisos.'}
                 </p>
               </div>
 
@@ -2632,12 +2104,12 @@ function App() {
     <div
       className={
         mode === 'dashboard'
-          ? 'mf-app'
+          ? (identity?.is_global_admin ? 'mf-global-shell' : 'mf-app')
           : 'mf-public'
       }
     >
       {mode === 'dashboard'
-        ? renderDashboard()
+        ? (identity?.is_global_admin ? <GlobalAdmin identity={identity} email={user?.email||''} logout={logout} changePassword={()=>{recovering.current=true;setPassword('');setMode('reset');}}/> : renderDashboard())
         : renderAuthentication()}
     </div>
   );

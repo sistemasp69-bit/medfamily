@@ -36,3 +36,19 @@
   .mf-print-history h3{break-after:avoid}
 }
 @media(max-width:600px){.mf-clinical header{display:block}.mf-clinical form,.mf-clinical article,.mf-clinic-preview{padding:12px}.mf-clinical nav button{flex:1 1 42%}}
+
+.mf-clinical{background:#f6faf9;border:1px solid #d7e5e0;border-radius:18px;padding:clamp(12px,2vw,25px)}
+.mf-clinical>header{border-bottom:1px solid #deebe5;padding-bottom:16px;margin-bottom:18px}
+.mf-clinical>header h2{margin:6px 0;letter-spacing:-.03em}
+.mf-patient-summary{display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin:18px 0;padding:20px;border:1px solid #cfe4de;border-radius:14px;background:linear-gradient(120deg,#fff,#e6f7f2)}
+.mf-patient-summary>div:first-child{flex:1 1 210px}.mf-patient-summary h2{margin:6px 0;color:#164b42}.mf-patient-summary span,.mf-patient-summary small{font-size:12px;color:#527166}.mf-patient-summary p{margin:0;color:#567269}.mf-patient-metrics{display:flex;flex-wrap:wrap;gap:20px}.mf-patient-metrics>div{display:grid;gap:4px}.mf-patient-metrics b{font-size:24px;color:#136b5f}.mf-clinical .mf-patient-summary .mf-primary{background:#126b5c;color:white;border-color:#126b5c;padding:13px 16px;border-radius:9px;font-weight:700}
+.mf-clinical .mf-clinic-list article{background:white;border:1px solid #d7e8e1;border-radius:14px;box-shadow:0 4px 14px #0e3e3310}.mf-clinical .mf-clinic-list article>small:first-child{color:#187668;font-weight:700}.mf-clinical .mf-clinic-list article h3{margin:10px 0;color:#193d35}
+@media print{
+ .mf-print-history table{width:100%;border-collapse:collapse;table-layout:fixed;margin:2mm 0 4mm;font-size:9pt}
+ .mf-print-history thead{display:table-header-group}
+ .mf-print-history th,.mf-print-history td{border:1px solid #9eaaa6;padding:2mm;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+ .mf-print-history th{background:#e8f1ee!important;color:#173d35;font-weight:bold;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .mf-print-history tr{break-inside:avoid}
+ .mf-print-history table:nth-of-type(2) th:nth-child(3){width:38%}
+ .mf-print-history table:nth-of-type(2) th:nth-child(4){width:20%}
+}
