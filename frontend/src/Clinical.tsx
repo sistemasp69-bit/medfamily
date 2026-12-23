@@ -17,14 +17,14 @@ type Preview = { url: string; kind: 'pdf' | 'image' | 'dicom'; dicom?: DecodedDi
 
 const kinds: Record<EventKind, string> = {
   diagnosis: 'Diagnóstico', allergy: 'Alergia', history: 'Antecedente', surgery: 'Cirugía',
-  study: 'Estudio clínico', prescription: 'Receta / tratamiento', appointment: 'Cita médica',
+  study: 'Estudio / documentos', prescription: 'Receta / tratamiento', appointment: 'Cita médica',
 };
 const fields: Record<EventKind, string[]> = {
   diagnosis: ['Médico', 'Institución', 'Especialidad', 'Condición aguda o crónica', 'Observaciones'],
   allergy: ['Tipo de alergia', 'Gravedad', 'Reacción'],
   history: ['Tipo personal o familiar', 'Observaciones'],
   surgery: ['Institución', 'Médico', 'Observaciones'],
-  study: ['Tipo de estudio', 'Zona anatómica', 'Médico solicitante', 'Observaciones'],
+  study: ['Tipo de estudio', 'Nombre de otro documento', 'Zona anatómica', 'Institución', 'Médico solicitante', 'Observaciones'],
   prescription: ['Principio activo', 'Nombre comercial', 'Dosis', 'Vía', 'Frecuencia', 'Duración', 'Estado', 'Motivo / efectos adversos'],
   appointment: ['Especialidad', 'Centro de salud', 'Profesional', 'Dirección / enlace virtual', 'Costo', 'Motivo', 'Estado'],
 };
@@ -42,18 +42,20 @@ const isDicomFile = (file: File) => file.type === 'application/dicom' || /\.(dcm
 const fileMime = (file: File) => isDicomFile(file) ? 'application/dicom' : file.type;
 const fileExtension = (file: File) => isDicomFile(file) ? 'dcm' : file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : 'jpg';
 
-export default function Clinical({ familyId, role, auditNames }: { familyId: string; role: string | null; auditNames?:Record<string,string> }) {
+export default function Clinical({ familyId, role, auditNames, profileVersion, onChanged }: { familyId: string; role: string | null; auditNames?:Record<string,string>; profileVersion?:string; onChanged?:()=>Promise<void> }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [mid, setMid] = useState('');
   const [rows, setRows] = useState<EventRow[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [tab, setTab] = useState('timeline');
+  const [documentFilter,setDocumentFilter]=useState('');
   const [kind, setKind] = useState<EventKind>('diagnosis');
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(localDate);
   const [details, setDetails] = useState<Record<string, string>>({});
   const [file, setFile] = useState<File | null>(null);
+  const [fileReset,setFileReset]=useState(0);
   const [edit, setEdit] = useState('');
   const [link, setLink] = useState('');
   const [msg, setMsg] = useState('');
@@ -79,7 +81,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
   current.current = mid;
   const readonly = role === 'caregiver';
   const globalRead = role === 'global_admin';
-  const canEdit = !readonly && !globalRead;
+  const canEdit = role==='admin'||globalRead;
   const profile = profiles.find((p) => p.id === mid);
 
   useEffect(() => {
@@ -91,11 +93,11 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
     }).then(data=>{
       if(!live)return;
       setProfiles(data);
-      setMid(data.find(p=>p.id===new URLSearchParams(location.search).get('mf_member'))?.id||data[0]?.id||'');
+      setMid(old=>data.some(p=>p.id===old)?old:data.find(p=>p.id===new URLSearchParams(location.search).get('mf_member'))?.id||data[0]?.id||'');
     }).catch(e=>{if(live)fail(e);});
-    if(role==='admin') allRows<DirectoryRow>(()=>db.rpc('mf_directory',{p_family_id:familyId}).order('username')).then(d=>{if(live)setCaregiverOptions(d.filter(a=>a.role==='caregiver'&&a.status==='active'));}).catch(e=>{if(live)fail(e);});
+    if(canEdit) allRows<DirectoryRow>(()=>db.rpc('mf_directory',{p_family_id:familyId}).order('username')).then(d=>{if(live)setCaregiverOptions(d.filter(a=>a.role==='caregiver'&&a.status==='active'));}).catch(e=>{if(live)fail(e);});
     return () => { live = false; };
-  }, [familyId, readonly, globalRead, role]);
+  }, [familyId, readonly, globalRead, role, profileVersion]);
 
   useEffect(() => {
     if (!preview?.dicom || !dicomCanvas.current) return;
@@ -136,7 +138,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
 
   async function logAction(action: string, recordId: string | null = null, memberId = mid) {
     if (!memberId) return;
-    const { error } = await db.rpc(globalRead?'mf_admin_log_v7':'mf_log_access', { p_member_id: memberId, p_action: action, p_record_id: recordId });
+    const { error } = await db.rpc(globalRead&&action!=='SHARE_STUDY'?'mf_admin_log_v7':'mf_log_access', { p_member_id: memberId, p_action: action, p_record_id: recordId });
     if (error) { if(globalRead)throw error; console.warn('Auditoría MedFamily no disponible:', error.message); }
   }
 
@@ -187,12 +189,14 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
   }
 
   function reset() {
-    setEdit(''); setTitle(''); setDate(localDate()); setDetails({}); setFile(null); setLink(''); setSchedule(''); setCount(1); setIntervalHours(8);
+    setEdit(''); setTitle(''); setDate(localDate()); setDetails({}); setFile(null); setFileReset(n=>n+1); setLink(''); setSchedule(''); setCount(1); setIntervalHours(8);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!mid || !canEdit || busy) return;
+    if(tab==='documents'&&!edit&&!file){setMsg('Selecciona el documento que vas a adjuntar.');return;}
+    if(kind==='study'&&file&&!details['Tipo de estudio']){setMsg('Selecciona el tipo de estudio o documento.');return;}
     setBusy(true); setMsg('');
     let uploaded: string | null = null;
     let persisted = false;
@@ -203,13 +207,11 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
           throw new Error('Adjunta PDF, PNG, JPEG o DICOM sin compresión, de máximo 50 MB.');
         }
         uploaded = mid + '/' + crypto.randomUUID() + '.' + fileExtension(file);
-        const signed = await db.storage.from('mf-clinical').createSignedUploadUrl(uploaded);
-        if (signed.error) throw signed.error;
-        const put = await db.storage.from('mf-clinical').uploadToSignedUrl(uploaded, signed.data.token, file, { contentType: mime });
+        const put = await db.storage.from('mf-clinical').upload(uploaded,file,{contentType:mime,upsert:false});
         if (put.error) throw put.error;
       }
       const payload = {
-        title: title.trim(), event_at: new Date(date).toISOString(), details,
+        title: title.trim(), event_at: new Date(date).toISOString(), details: file?{...details,'Archivo original':file.name.slice(0,200)}:details,
         linked_event: link || null,
         file_path: uploaded || (edit ? rows.find((r) => r.id === edit)?.file_path : null) || null,
       };
@@ -245,7 +247,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
         })));
         if (inserted.error) throw new Error('Registro guardado, pero falló la programación de avisos: ' + inserted.error.message);
       }
-      reset(); await refresh(); setMsg('Registro guardado en Supabase.');
+      reset(); await refresh(); if(onChanged)await onChanged(); setMsg('Registro guardado en Supabase.');
     } catch (error) {
       if (uploaded && !persisted) await db.storage.from('mf-clinical').remove([uploaded]);
       fail(error);
@@ -268,6 +270,17 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
       }
       setZoom(1); setContrast(100);
     } catch (error) { fail(error); }
+  }
+
+  async function downloadFile(row:EventRow){
+    if(!row.file_path)return;
+    try{
+      await logAction('VIEW_STUDY',row.id);
+      const r=await db.storage.from('mf-clinical').download(row.file_path);
+      if(r.error)throw r.error;
+      const url=URL.createObjectURL(r.data);
+      const a=document.createElement('a');a.href=url;a.download=(row.title.replace(/[^a-zA-Z0-9áéíóúñ _-]/gi,'_').slice(0,80)||'documento')+'.'+row.file_path.split('.').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(e){fail(e);}
   }
 
   async function share(row: EventRow) {
@@ -297,7 +310,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
   }
 
   const filtered = (loadedMid===mid ? rows : []).filter((row) =>
-    (tab === 'timeline' || tab === 'reports' || row.kind === tab) &&
+    (tab === 'timeline' || tab === 'reports' || (tab==='documents'&&Boolean(row.file_path)&&(!documentFilter||(row.details?.['Tipo de estudio']||kinds[row.kind])===documentFilter)) || row.kind === tab) &&
     (!from || row.event_at >= new Date(from).toISOString()) &&
     (!to || row.event_at < new Date(to + 'T23:59:59.999').toISOString())
   );
@@ -387,7 +400,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
   return (
     <section className="mf-clinical">
       <header>
-        <div><span className="mf-id-eyebrow">EXPEDIENTE CLÍNICO</span><h2>Centro médico familiar</h2><p>{globalRead?'Consulta administrativa de todos los pacientes · Solo lectura':'Historial, citas, tratamientos y documentos privados.'}</p></div>
+        <div><span className="mf-id-eyebrow">EXPEDIENTE CLÍNICO</span><h2>Centro médico familiar</h2><p>{globalRead?'Administración global · consulta y edición':role==='member'?'Tu expediente clínico · solo lectura':'Historial, citas, tratamientos y documentos privados.'}</p></div>
         <button type="button" onClick={() => refresh().catch(fail)}>Actualizar</button>
       </header>
       {msg && <div role="status" aria-live="polite" className="mf-help-note">{msg}</div>}
@@ -399,18 +412,20 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
         </select>
       </label>}
 
+      {!readonly&&!mid&&<p className="mf-help-note">No tienes una ficha clínica autorizada en esta familia. El líder debe vincular tu cuenta a tu ficha.</p>}
       {!readonly && mid && <>
         {profile && <div className="mf-patient-summary"><div><span>Paciente seleccionado</span><h2>{profile.full_name}</h2><p>{profile.relationship||'Integrante'} · Grupo sanguíneo {profile.blood_type||'—'}</p></div><div className="mf-patient-metrics"><div><b>{loadedMid===mid?rows.length:'…'}</b><small>Registros</small></div><div><b>{loadedMid===mid?rows.filter(r=>r.file_path).length:'…'}</b><small>Documentos</small></div><div><b>{loadedMid===mid?reminders.filter(r=>!r.done).length:'…'}</b><small>Recordatorios</small></div></div><button className="mf-primary" disabled={loadedMid!==mid} onClick={()=>void printReport(false,true).catch(fail)}>Exportar historial completo PDF</button></div>}
 
         <nav aria-label="Secciones clínicas">
-          {([['timeline', 'Línea de tiempo'], ...Object.entries(kinds), ['reports', 'Reportes'], ['alerts', 'Recordatorios'], ...((role === 'admin'||globalRead) ? [['audit', 'Auditoría']] : [])] as [string, string][]).map(([key, label]) => (
-            <button type="button" key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => { setTab(key); reset(); if (key in kinds) setKind(key as EventKind); }}>
+          {([['timeline', 'Línea de tiempo'], ...Object.entries(kinds), ['documents','Documentos adjuntos'], ['reports', 'Reportes'], ['alerts', 'Recordatorios'], ...((role === 'admin'||globalRead) ? [['audit', 'Auditoría']] : [])] as [string, string][]).map(([key, label]) => (
+            <button type="button" key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => { setTab(key); reset(); if (key in kinds) setKind(key as EventKind); if(key==='documents')setKind('study'); }}>
               {label}
             </button>
           ))}
         </nav>
 
-        {role === 'admin' && <details>
+        {tab==='documents'&&<div className="mf-doc-toolbar"><div><h3>Documentos hospitalarios</h3><p>Ecografías, imágenes, informes, certificados y otros archivos. Cada documento pertenece únicamente al paciente seleccionado.</p></div><label>Filtrar tipo<select value={documentFilter} onChange={e=>setDocumentFilter(e.target.value)}><option value="">Todos los documentos</option>{[...new Set(rows.filter(r=>r.file_path).map(r=>r.details?.['Tipo de estudio']||kinds[r.kind]))].map(v=><option key={v}>{v}</option>)}</select></label></div>}
+        {canEdit && <details>
           <summary>Asignar o retirar un cuidador de esta ficha</summary>
           <label>Cuenta cuidadora activa<select value={caregiver} onChange={event=>setCaregiver(event.target.value)}><option value="">Selecciona un cuidador</option>{caregiverOptions.map(a=><option key={a.user_id} value={a.user_id}>{a.username} · {a.code}</option>)}</select></label>
           <button type="button" onClick={() => assignCaregiver().catch(fail)}>Asignar</button>
@@ -418,21 +433,21 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
         </details>}
 
         {canEdit && !['alerts', 'reports', 'audit'].includes(tab) && <form onSubmit={save}>
-          <h3>{edit ? 'Editar registro' : 'Nuevo registro clínico'}</h3>
+          <h3>{edit ? 'Editar registro' : tab==='documents'?'Adjuntar nuevo documento':'Nuevo registro clínico'}</h3>
           <div className="mf-clinic-grid">
-            <label>Tipo<select disabled={Boolean(edit)} value={kind} onChange={(event) => { setKind(event.target.value as EventKind); setDetails({}); setFile(null); }}>
+            <label>Tipo<select disabled={Boolean(edit)} value={kind} onChange={(event) => { setKind(event.target.value as EventKind); setDetails({}); setFile(null); setFileReset(n=>n+1); }}>
               {Object.entries(kinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
             <label>Título<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
             <label>Fecha y hora<input type="datetime-local" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
-            {fields[kind].map((field) => <label key={field}>{field}
-              {field === 'Estado' ? <select value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })}>
+            {fields[kind].filter(field=>field!=='Nombre de otro documento'||details['Tipo de estudio']==='Otros'||Boolean(details[field])).map((field) => <label key={field}>{field}
+              {field==='Tipo de estudio' ? <select value={details[field]||''} onChange={event=>setDetails({...details,[field]:event.target.value})}><option value="">Selecciona categoría</option>{[...new Set(['Ecografía','Radiografía','Tomografía','Resonancia magnética','Laboratorio','Informe hospitalario','Alta médica','Certificado médico','Otros',...(details[field]?[details[field]]:[])])].map(v=><option key={v}>{v}</option>)}</select> : field === 'Estado' ? <select value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })}>
                 <option value="">Seleccionar</option>
                 {(kind === 'prescription' ? ['Activo', 'Completado', 'Suspendido', 'Crónico/permanente'] : ['Programada', 'Concluida', 'Cancelada']).map((value) => <option key={value}>{value}</option>)}
               </select> : <input value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />}
             </label>)}
-            {['study', 'prescription'].includes(kind) && <label>Adjuntar PDF, imagen o DICOM (máximo 50 MB)
-              <input type="file" accept="application/pdf,image/png,image/jpeg,application/dicom,.dcm,.dicom" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+            {<label>Adjuntar documento hospitalario · PDF, PNG, JPEG o DICOM (máximo 50 MB)
+              <input key={fileReset} type="file" accept="application/pdf,image/png,image/jpeg,application/dicom,.dcm,.dicom" onChange={(event) => setFile(event.target.files?.[0] || null)} />
             </label>}
             {kind === 'appointment' && <label>Vincular resultado
               <select value={link} onChange={(event) => setLink(event.target.value)}><option value="">Sin vínculo</option>
@@ -463,7 +478,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
           {!audit.length && <p>No hay actividad registrada todavía. Aplica la migración 04 para habilitar auditoría ampliada.</p>}
         </div>}
 
-        {tab==='reports'&&<div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Registro</th><th>Detalle</th><th>Archivo</th></tr></thead><tbody>{filtered.map(r=><tr key={r.id}><td>{new Date(r.event_at).toLocaleDateString()}</td><td>{kinds[r.kind]}</td><td>{r.title}</td><td>{Object.entries(r.details||{}).map(([k,v])=><div key={k}><b>{k}:</b> {v}</div>)}</td><td>{r.file_path?<button onClick={()=>void openFile(r).catch(fail)}>Ver archivo</button>:'—'}</td></tr>)}</tbody></table></div>}
+        {tab==='reports'&&<div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Registro</th><th>Detalle</th><th>Archivo</th></tr></thead><tbody>{filtered.map(r=><tr key={r.id}><td>{new Date(r.event_at).toLocaleDateString()}</td><td>{kinds[r.kind]}</td><td>{r.title}</td><td>{Object.entries(r.details||{}).map(([k,v])=><div key={k}><b>{k}:</b> {v}</div>)}</td><td>{r.file_path?<div className="mf-inline-actions"><button onClick={()=>void openFile(r).catch(fail)}>Ver archivo</button><button onClick={()=>void downloadFile(r)}>Descargar</button></div>:'—'}</td></tr>)}</tbody></table></div>}
         {tab !== 'reports' && tab !== 'alerts' && tab !== 'audit' && <div className="mf-clinic-list">
           {filtered.map((row) => <article key={row.id}>
             <small>{kinds[row.kind]} · {new Date(row.event_at).toLocaleString()}</small>
@@ -471,7 +486,7 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
             <dl>{Object.entries(row.details || {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>
             {row.linked_event && <p>Vinculado: {rows.find((item) => item.id === row.linked_event)?.title || 'Registro relacionado'}</p>}
             {canEdit && <button type="button" onClick={() => {
-              setEdit(row.id); setKind(row.kind); setTitle(row.title);
+              setEdit(row.id); setKind(row.kind); setTitle(row.title); setFile(null); setFileReset(n=>n+1);
               const eventDate = new Date(row.event_at);
               setDate(new Date(eventDate.getTime() - eventDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
               setDetails(row.details || {}); setLink(row.linked_event || '');
@@ -487,7 +502,8 @@ export default function Clinical({ familyId, role, auditNames }: { familyId: str
               setTab(row.kind); window.scrollTo(0, 0);
             }}>Editar</button>}
             {row.file_path && <>
-              <button type="button" onClick={() => openFile(row).catch(fail)}>Ver / descargar</button>
+              <button type="button" onClick={() => openFile(row).catch(fail)}>Ver documento</button>
+              <button type="button" onClick={()=>void downloadFile(row)}>Descargar original</button>
               {canEdit&&<button type="button" onClick={() => share(row).catch(fail)}>Compartir 10 min</button>}
             </>}
             {row.kind === 'appointment' && <button type="button" onClick={() => download('cita.ics', [

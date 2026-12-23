@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { provisionAccount, supabase } from './supabase';
 import './identity.css';
 const db = supabase!;
-export type Identity = { code: string; username: string; account_kind: 'leader'|'member'; is_global_admin: boolean };
+export type Identity = { code: string; username: string; account_kind: 'leader'|'member'; is_global_admin: boolean; is_principal_admin?:boolean; is_local_admin?:boolean };
 export type DirectoryRow = {user_id:string;code:string;username:string;email:string;account_kind:string;confirmed:boolean;role:string|null;status:string|null;member_name:string|null};
 export type Invite = {id:string;family_id:string;family_name:string;member_name:string|null;recipient:string;role:string;status:string;incoming:boolean;created_at:string};
 type Member = {id:string;full_name:string;active:boolean};
 type Access = {id:string;family_id:string;user_id:string;role:string;status:string};
-export const roleLabel = (role: string|null) => role==='admin'?'Administrador familiar':role==='caregiver'?'Cuidador':role==='leader'?'Administrador familiar':role==='member'?'Miembro':'Sin grupo';
+export const roleLabel = (role: string|null) => role==='principal'?'Administrador principal':role==='local'?'Administrador local':role==='admin'?'Administrador familiar':role==='caregiver'?'Cuidador':role==='leader'?'Administrador familiar':role==='member'?'Miembro':'Sin grupo';
 export const stateLabel = (status:string|null) => (({active:'Activo',pending:'Pendiente',revoked:'Revocado',accepted:'Aceptada',cancelled:'Cancelada'} as Record<string,string>)[status||'']||'—');
 export const errorText = (e:unknown) => typeof e==='object' && e && 'message' in e ? String(e.message) : String(e);
 export async function allRows<T>(make:()=>any):Promise<T[]> {
@@ -27,7 +27,7 @@ export function IdentityCard({identity,email}:{identity:Identity;email:string}){
  const [msg,setMsg]=useState('');
  async function copy(value:string){try{await navigator.clipboard.writeText(value);setMsg('Copiado');}catch{setMsg('Selecciona y copia el identificador manualmente.');}}
  return <section className="mf-card mf-id-card">
-   <div><span className="mf-id-eyebrow">Mi identidad MedFamily</span><h3>{identity.is_global_admin?'Administrador general':roleLabel(identity.account_kind)}</h3><p>{email}</p></div>
+   <div><span className="mf-id-eyebrow">Mi identidad MedFamily</span><h3>{identity.is_principal_admin?'Administrador principal':identity.is_local_admin?'Administrador local':identity.is_global_admin?'Administrador general':roleLabel(identity.account_kind)}</h3><p>{email}</p></div>
    <div className="mf-id-data"><label>ID personal<strong>{identity.code}</strong></label><button type="button" onClick={()=>void copy(identity.code)}>Copiar ID</button></div>
    <div className="mf-id-data"><label>Usuario<strong>{identity.username}</strong></label><button type="button" onClick={()=>void copy(identity.username)}>Copiar usuario</button></div>
    <small>Comparte uno de estos datos con el líder de tu familia. La contraseña nunca se comparte. {msg}</small>
@@ -86,7 +86,7 @@ export default function IdentityAccess({identity,email,userId,familyId,isLeader,
     </form>
    </section>
    <section className="mf-card"><h3>Accesos y roles del grupo</h3><div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Usuario / ID</th><th>Correo</th><th>Rol</th><th>Ficha</th><th>Estado</th><th>Acción</th></tr></thead><tbody>
-    {directory.map(d=><tr key={d.user_id}><td><b>{d.username}</b><small>{d.code}</small></td><td>{d.email}</td><td>{roleLabel(d.role)}</td><td>{d.member_name||'—'}</td><td>{stateLabel(d.status)}</td><td>{d.role!=='admin'&&d.status!=='revoked'&&access.some(a=>a.family_id===familyId&&a.user_id===d.user_id)&&<button disabled={busy} onClick={()=>{if(confirm('¿Revocar acceso a este grupo?'))void action(async()=>{await rpc('mf_revoke_access',{p_access_id:access.find(a=>a.family_id===familyId&&a.user_id===d.user_id)!.id});});}}>Revocar</button>}</td></tr>)}
+    {directory.map(d=><tr key={d.user_id}><td><b>{d.username}</b><small>{d.code}</small></td><td>{d.email}</td><td>{roleLabel(d.role)}</td><td>{d.member_name||'—'}</td><td>{stateLabel(d.status)}</td><td>{d.role!=='admin'&&d.status!=='revoked'&&access.some(a=>a.family_id===familyId&&a.user_id===d.user_id)&&<button disabled={busy} onClick={()=>{if(confirm('¿Revocar acceso a este grupo?'))void action(async()=>{await rpc('mf_revoke_access_v8',{p_access_id:access.find(a=>a.family_id===familyId&&a.user_id===d.user_id)!.id});});}}>Revocar</button>}</td></tr>)}
    </tbody></table></div></section>
    <section className="mf-card"><h3>Invitaciones enviadas</h3>{!outgoing.length&&<p>No hay invitaciones enviadas.</p>}{outgoing.map(i=><article className="mf-invite-row" key={i.id}><div><strong>{i.recipient}</strong><p>{roleLabel(i.role)} · {i.member_name||'Sin ficha'} · {stateLabel(i.status)}</p></div>{i.status==='pending'&&<button disabled={busy} onClick={()=>void action(async()=>{await rpc('mf_invite_decide_v2',{p_invite_id:i.id,p_decision:'cancel'});})}>Cancelar</button>}</article>)}</section>
   </>}

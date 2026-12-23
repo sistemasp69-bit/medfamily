@@ -12,6 +12,7 @@ import { configured, supabase } from './supabase';
 import './style.css';
 import IdentityAccess, {IdentityCard, type Identity, rpc, allRows} from './IdentityAccess';
 import GlobalAdmin from './GlobalAdmin';
+import {LocalAdminRequest} from './LocalAdministration';
 import {LeaderRequestCard} from './LeaderAuthorization';
 import Clinical from './Clinical';
 import Share from './Share';
@@ -178,6 +179,7 @@ function App() {
   // INTEGRANTES
   // -------------------------------------------------
 
+  const [roster,setRoster]=useState<Pick<Member,'id'|'full_name'|'relationship'|'active'>[]>([]);
   const [members, setMembers] =
     useState<Member[]>([]);
 
@@ -200,7 +202,7 @@ function App() {
 
   const [inviteMemberId,setInviteMemberId]=useState('');
   const [identity, setIdentity] = useState<Identity | null>(null);
-  const [accountKind, setAccountKind] = useState<'leader'|'member'>('member');
+  const [accountKind, setAccountKind] = useState<'leader'|'member'|'local'>('member');
 
   // Evita mostrar integrantes de un grupo anterior
   // cuando se cambia rápidamente de familia.
@@ -322,7 +324,7 @@ function App() {
     setUser(null);
     setFamilies([]);
     setFamily(null);
-    setMembers([]);
+    setMembers([]); setRoster([]);
     setAccessList([]);
 
     setMemberForm(initialMember);
@@ -363,17 +365,16 @@ function App() {
     const requestId =
       ++memberRequest.current;
 
-    setMembers([]);
-
-    // Por privacidad no consultamos el directorio
-    // completo de familias compartidas.
-    if (group.owner_id !== userId) {
-      return;
-    }
+    setMembers([]); setRoster([]);
 
     setLoading(true);
 
     try {
+      if (group.owner_id !== userId) {
+        const list=await rpc('mf_family_roster',{p_family_id:group.id});
+        if(requestId===memberRequest.current)setRoster(list||[]);
+        return;
+      }
       const {
         data,
         error: requestError,
@@ -454,7 +455,7 @@ function App() {
         );
       } else {
         memberRequest.current += 1;
-        setMembers([]);
+        setMembers([]); setRoster([]);
       }
     } catch (problem) {
       showError(problem);
@@ -497,7 +498,7 @@ function App() {
       if(initialRouteUser.current!==currentUser.id){
         initialRouteUser.current=currentUser.id;
         if(!info.is_global_admin && !new URLSearchParams(location.search).has('mf_member')){
-          if(info.account_kind==='member')setView(currentUser.user_metadata?.mf_admin_requested===true?'groups':'permissions');
+          if(info.account_kind==='member')setView((currentUser.user_metadata?.mf_admin_requested===true||currentUser.user_metadata?.mf_local_admin_requested===true)?'groups':'permissions');
           else setView('overview');
         }
       }
@@ -507,6 +508,13 @@ function App() {
       showError(problem);
     }
   }
+
+  useEffect(()=>{
+    if(mode!=='dashboard'||!identity?.is_local_admin)return;
+    let alive=true;
+    const timer=window.setInterval(()=>{void rpc('mf_sync_identity').then((next:Identity)=>{if(alive&&!next.is_global_admin)void routeSession();}).catch(()=>{});},15000);
+    return()=>{alive=false;window.clearInterval(timer);};
+  },[mode,identity?.is_local_admin]);
 
   useEffect(() => {
     const client = supabase;
@@ -598,7 +606,7 @@ function App() {
         } = await client.auth.signUp({
           email: email.trim().toLowerCase(),
           password,
-          options: { data: {mf_account_kind:'member',mf_admin_requested:accountKind==='leader'}, emailRedirectTo: new URL(import.meta.env.BASE_URL, location.href).href },
+          options: { data: {mf_account_kind:'member',mf_admin_requested:accountKind==='leader',mf_local_admin_requested:accountKind==='local'}, emailRedirectTo: new URL(import.meta.env.BASE_URL, location.href).href },
         });
 
         if (authError) {
@@ -607,7 +615,7 @@ function App() {
 
         setMode('login');
         setNotice(
-          accountKind==='leader' ? 'Confirma tu correo e inicia sesión. MedFamily enviará tu solicitud al administrador general para que genere el código de seguridad.' : 'Revisa tu correo y pulsa Confirmar mi cuenta antes de iniciar sesión.'
+          accountKind==='local' ? 'Confirma tu correo e inicia sesión para enviar la solicitud al administrador principal.' : accountKind==='leader' ? 'Confirma tu correo e inicia sesión. MedFamily enviará tu solicitud al administrador general para que genere el código de seguridad.' : 'Revisa tu correo y pulsa Confirmar mi cuenta antes de iniciar sesión.'
         );
 
         return;
@@ -751,7 +759,7 @@ function App() {
 
     setFamily(group);
     setInviteMemberId('');
-    setMembers([]);
+    setMembers([]); setRoster([]);
     setShowMemberForm(false);
     setEditingId(null);
     setMemberForm(initialMember);
@@ -998,11 +1006,12 @@ function App() {
                   onSubmit={submitAuth}
                 >
                   {mode === 'register' && <label>Tipo de cuenta
-                    <select value={accountKind} onChange={e=>setAccountKind(e.target.value as 'leader'|'member')}>
+                    <select value={accountKind} onChange={e=>setAccountKind(e.target.value as 'leader'|'member'|'local')}>
                       <option value="member">Miembro · recibir invitaciones</option>
                       <option value="leader">Administrador familiar · requiere autorización</option>
+                      <option value="local">Administrador local · aprobación del principal</option>
                     </select>
-                    <small>{accountKind==='leader'?'Requiere un código de seguridad emitido por el administrador general después de confirmar tu correo.':'Entra a las familias que te inviten. El rol de cuidador se otorga al aceptar una invitación.'}</small>
+                    <small>{accountKind==='local'?'El administrador principal debe aprobar tu acceso global.':accountKind==='leader'?'Requiere un código de seguridad emitido por el administrador general después de confirmar tu correo.':'Entra a las familias que te inviten. El rol de cuidador se otorga al aceptar una invitación.'}</small>
                   </label>}
                   <label>
                     Correo electrónico
@@ -1345,13 +1354,13 @@ function App() {
             <strong>
               {canReadMemberDirectory
                 ? activeMembers.length
-                : '—'}
+                : roster.filter(m=>m.active).length}
             </strong>
 
             <small>
               {canReadMemberDirectory
                 ? 'En el grupo seleccionado'
-                : 'Directorio restringido'}
+                : 'Directorio familiar de consulta'}
             </small>
           </div>
 
@@ -1608,6 +1617,7 @@ function App() {
           {ownedFamilies.length>1&&<p className="mf-help-note">Tienes {ownedFamilies.length} familias creadas antes de la nueva regla. Se conservan para proteger sus datos; no puedes crear más.</p>}
           <button type="button" className="mf-primary" onClick={()=>{void chooseGroup(ownedFamilies.find(f=>f.id===family?.id)||ownedFamilies[0]);setView('permissions');}}>Invitar a mi familia</button>
         </section>}
+        {identity&&<LocalAdminRequest autoRequest={user?.user_metadata?.mf_local_admin_requested===true} onRefresh={routeSession}/>}
         {identity?.account_kind==='member'&&<LeaderRequestCard autoRequest={wantsLeader} onAuthorized={async()=>{await routeSession();}}/>}
       </div>
     );
@@ -1662,19 +1672,10 @@ function App() {
           </div>
         )}
 
-        {family &&
-          !canReadMemberDirectory && (
-            <div className="mf-help-note">
-              🔒 Esta cuenta tiene el rol{' '}
-              <b>
-                {roleName(
-                  currentRole || ''
-                )}
-              </b>
-              .
-              El directorio completo está reservado al líder. Consulta tu ficha o recordatorios autorizados desde Centro médico.
-            </div>
-          )}
+        {family && !canReadMemberDirectory && <div>
+          <p className="mf-help-note">Directorio familiar de consulta. Las fichas clínicas de otros integrantes son privadas.</p>
+          <div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Integrante</th><th>Parentesco</th><th>Estado</th></tr></thead><tbody>{roster.map(m=><tr key={m.id}><td>{m.full_name}</td><td>{m.relationship}</td><td>{m.active?'Activo':'Inactivo'}</td></tr>)}</tbody></table>{!roster.length&&<p>No hay integrantes registrados.</p>}</div>
+        </div>}
 
         {isFamilyAdmin &&
           showMemberForm && (
@@ -2082,7 +2083,7 @@ function App() {
       }
     >
       {mode === 'dashboard'
-        ? (identity?.is_global_admin ? <GlobalAdmin identity={identity} email={user?.email||''} logout={logout} changePassword={()=>{recovering.current=true;setPassword('');setMode('reset');}}/> : renderDashboard())
+        ? (identity?.is_global_admin ? <GlobalAdmin identity={identity} userId={user?.id||''} onRefreshIdentity={routeSession} email={user?.email||''} logout={logout} changePassword={()=>{recovering.current=true;setPassword('');setMode('reset');}}/> : renderDashboard())
         : renderAuthentication()}
     </div>
   );
