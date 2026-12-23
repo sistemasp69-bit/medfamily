@@ -39,7 +39,7 @@ export function LeaderRequestCard({autoRequest,onAuthorized}:{autoRequest:boolea
   }catch(e){setError(errorText(e));}finally{setBusy(false);}
  }
  return <section className="mf-card">
-  <div className="mf-card-head"><div><h3>Administrador familiar</h3><p>Autorización del administrador general para crear tu propia familia.</p></div></div>
+  <div className="mf-card-head"><div><h3>Administrador familiar</h3><p>Autorización para administrar una familia que te asigne la administración global.</p></div></div>
   {!status&&<p role="status">Consultando solicitud…</p>}
   {status?.state==='none'&&<><p>Tu cuenta es de integrante. Para administrar tu propia familia, solicita un código de seguridad.</p><button className="mf-primary" type="button" disabled={busy} onClick={()=>void request()}>Solicitar código de seguridad</button></>}
   {status&&status.state!=='none'&&<><p><strong>Estado:</strong> {stateName(status.state)}</p>

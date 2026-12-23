@@ -55,3 +55,14 @@
 
 /* V8: biblioteca de documentos hospitalarios */
 .mf-doc-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:18px;border:1px solid #d9e7e7;border-radius:14px;background:#f4faf9;margin:12px 0}.mf-doc-toolbar h3{margin:0 0 6px}.mf-doc-toolbar p{margin:0;max-width:650px;color:#506565;font-size:.92rem}.mf-doc-toolbar label{min-width:190px;max-width:100%}
+/* Adjuntos por registro */
+.mf-clinical .mf-upload{grid-column:1/-1;border:1px dashed #98c8bd;background:#f4fbf9;border-radius:12px;padding:16px;display:grid;gap:8px}
+.mf-clinical .mf-upload input{border:0;background:white;padding:12px}
+.mf-clinical .mf-upload small,.mf-clinical .mf-attachment small{color:#53756d}
+.mf-clinical .mf-upload ul{margin:0;padding-left:20px}
+.mf-attachments{display:grid;gap:8px;margin:12px 0;min-width:0}
+.mf-attachment{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border:1px solid #d7e8e3;border-radius:10px;background:#f8fbfa;padding:12px}
+.mf-attachment>div:first-child{min-width:0;flex:1 1 160px;overflow-wrap:anywhere}
+.mf-attachment small{display:block;margin-top:4px}
+.mf-clinical .mf-attachment .mf-inline-actions{display:flex;flex-wrap:wrap;gap:5px}
+.mf-clinical form{scroll-margin-top:150px}

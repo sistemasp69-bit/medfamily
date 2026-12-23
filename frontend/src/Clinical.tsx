@@ -3,21 +3,23 @@ import type { FormEvent } from 'react';
 import { supabase } from './supabase';
 import { allRows, type DirectoryRow } from './IdentityAccess';
 import './clinical.css';
+import {makeTablePdf,makeZip,safeName,saveBlob} from './clinicalExport';
 import { qrMatrix } from './vendor/qr';
 import { makeShare } from './Share';
 import { decodeDicom, type DecodedDicom } from './dicom';
 
 const db = supabase!;
-type EventKind = 'diagnosis' | 'allergy' | 'history' | 'surgery' | 'study' | 'prescription' | 'appointment';
+type EventKind = 'diagnosis' | 'allergy' | 'history' | 'surgery' | 'study' | 'prescription' | 'appointment' | 'report' | 'reminder_note';
 type Profile = { id: string; full_name: string; blood_type: string; emergency_contact: string; relationship:string; birth_date:string; biological_sex:string; organ_donor:string; identification_number:string; active:boolean };
 type EventRow = { id: string; member_id: string; kind: EventKind; title: string; event_at: string; details: Record<string, string>; file_path: string | null; linked_event: string | null };
+type Attachment = {id:string;event_id:string;member_id:string;file_path:string;original_name:string;mime_type:string;size_bytes:number|null;created_at?:string};
 type Reminder = { id: string; member_id: string; event_id: string; label: string; due_at: string; done: boolean; created_by?: string | null };
 type AuditRow = { id: number; actor: string | null; action: string; record_id: string | null; member_id: string; created_at: string };
 type Preview = { url: string; kind: 'pdf' | 'image' | 'dicom'; dicom?: DecodedDicom };
 
 const kinds: Record<EventKind, string> = {
   diagnosis: 'Diagnóstico', allergy: 'Alergia', history: 'Antecedente', surgery: 'Cirugía',
-  study: 'Estudio / documentos', prescription: 'Receta / tratamiento', appointment: 'Cita médica',
+  study: 'Estudio clínico', prescription: 'Receta / tratamiento', appointment: 'Cita médica', report:'Reporte clínico', reminder_note:'Comprobante de recordatorio',
 };
 const fields: Record<EventKind, string[]> = {
   diagnosis: ['Médico', 'Institución', 'Especialidad', 'Condición aguda o crónica', 'Observaciones'],
@@ -27,6 +29,8 @@ const fields: Record<EventKind, string[]> = {
   study: ['Tipo de estudio', 'Nombre de otro documento', 'Zona anatómica', 'Institución', 'Médico solicitante', 'Observaciones'],
   prescription: ['Principio activo', 'Nombre comercial', 'Dosis', 'Vía', 'Frecuencia', 'Duración', 'Estado', 'Motivo / efectos adversos'],
   appointment: ['Especialidad', 'Centro de salud', 'Profesional', 'Dirección / enlace virtual', 'Costo', 'Motivo', 'Estado'],
+  report: ['Tipo de informe','Institución','Profesional','Resultados','Observaciones'],
+  reminder_note: ['Tipo de comprobante','Recordatorio','Fecha programada','Observaciones'],
 };
 const localDate = () => {
   const d = new Date();
@@ -39,22 +43,25 @@ const download = (name: string, content: string, mime: string) => {
 };
 const escapeIcs = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/[,;]/g, '\\$&');
 const isDicomFile = (file: File) => file.type === 'application/dicom' || /\.(dcm|dicom)$/i.test(file.name);
-const fileMime = (file: File) => isDicomFile(file) ? 'application/dicom' : file.type;
+const fileMime = (file: File) => isDicomFile(file) ? 'application/dicom' : file.type || (/\.pdf$/i.test(file.name)?'application/pdf':/\.png$/i.test(file.name)?'image/png':/\.jpe?g$/i.test(file.name)?'image/jpeg':'');
 const fileExtension = (file: File) => isDicomFile(file) ? 'dcm' : file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : 'jpg';
 
-export default function Clinical({ familyId, role, auditNames, profileVersion, onChanged }: { familyId: string; role: string | null; auditNames?:Record<string,string>; profileVersion?:string; onChanged?:()=>Promise<void> }) {
+export default function Clinical({ familyId, role, auditNames, profileVersion, onChanged, initialPatientId }: { familyId: string; role: string | null; auditNames?:Record<string,string>; profileVersion?:string; onChanged?:()=>Promise<void>;initialPatientId?:string }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [mid, setMid] = useState('');
   const [rows, setRows] = useState<EventRow[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [tab, setTab] = useState('timeline');
-  const [documentFilter,setDocumentFilter]=useState('');
+  const [attachments,setAttachments]=useState<Attachment[]>([]);
+  const [exporting,setExporting]=useState(false);
+  const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const [kind, setKind] = useState<EventKind>('diagnosis');
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(localDate);
   const [details, setDetails] = useState<Record<string, string>>({});
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [fileReset,setFileReset]=useState(0);
   const [edit, setEdit] = useState('');
   const [link, setLink] = useState('');
@@ -89,15 +96,15 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
     let live = true;
     allRows<Profile>(() => {
       const q=db.from('family_members').select('id,full_name,blood_type,emergency_contact,relationship,birth_date,biological_sex,organ_donor,identification_number,active').eq('family_id',familyId);
-      return (globalRead?q:q.eq('active',true)).order('full_name').order('id');
+      return (canEdit?q:q.eq('active',true)).order('full_name').order('id');
     }).then(data=>{
       if(!live)return;
       setProfiles(data);
-      setMid(old=>data.some(p=>p.id===old)?old:data.find(p=>p.id===new URLSearchParams(location.search).get('mf_member'))?.id||data[0]?.id||'');
+      setMid(old=>data.some(p=>p.id===old)?old:data.find(p=>p.id===(initialPatientId||new URLSearchParams(location.search).get('mf_member')))?.id||data[0]?.id||'');
     }).catch(e=>{if(live)fail(e);});
     if(canEdit) allRows<DirectoryRow>(()=>db.rpc('mf_directory',{p_family_id:familyId}).order('username')).then(d=>{if(live)setCaregiverOptions(d.filter(a=>a.role==='caregiver'&&a.status==='active'));}).catch(e=>{if(live)fail(e);});
     return () => { live = false; };
-  }, [familyId, readonly, globalRead, role, profileVersion]);
+  }, [familyId, readonly, globalRead, role, profileVersion,initialPatientId]);
 
   useEffect(() => {
     if (!preview?.dicom || !dicomCanvas.current) return;
@@ -127,7 +134,7 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
   }, [notify, reminders]);
 
   useEffect(() => {
-    setLoadedMid(''); setRows([]); setReminders([]); setAudit([]); setPreview(null); setShared(null); reset();
+    setLoadedMid(''); setRows([]); setAttachments([]); setReminders([]); setAudit([]); setPreview(null); setShared(null); reset();
     refresh().catch(fail);
     if (canEdit) loadEmailPreference().catch(() => setEmailEnabled(false));
   }, [mid, role]);
@@ -155,12 +162,13 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
     await logAction('VIEW_CLINICAL_HISTORY');
     const selected=mid;
     setLoadedMid('');
-    const [events, remindersResult] = await Promise.all([
+    const [events, remindersResult, attachmentRows] = await Promise.all([
       allRows<EventRow>(()=>db.from('mf_clinical_events').select('*').eq('member_id',selected).order('event_at',{ascending:false}).order('id')),
       allRows<Reminder>(()=>db.from('mf_reminders').select('id,member_id,event_id,label,due_at,done').eq('member_id',selected).order('due_at').order('id')),
+      allRows<Attachment>(()=>db.from('mf_clinical_attachments').select('*').eq('member_id',selected).order('created_at').order('id')),
     ]);
     if (current.current !== selected) return;
-    setRows(events);setReminders(remindersResult);setLoadedMid(selected);
+    setRows(events);setReminders(remindersResult);setAttachments(attachmentRows);setLoadedMid(selected);
     if (role === 'admin' || globalRead) {
       const auditResult = await allRows<AuditRow>(()=>db.from('mf_audit').select('*').eq('member_id',selected).order('created_at',{ascending:false}).order('id'));
       if(current.current===selected)setAudit(auditResult);
@@ -189,42 +197,48 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
   }
 
   function reset() {
-    setEdit(''); setTitle(''); setDate(localDate()); setDetails({}); setFile(null); setFileReset(n=>n+1); setLink(''); setSchedule(''); setCount(1); setIntervalHours(8);
+    setEdit(''); setTitle(''); setDate(localDate()); setDetails({}); setFiles([]); setFileReset(n=>n+1); setLink(''); setSchedule(''); setCount(1); setIntervalHours(8);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!mid || !canEdit || busy) return;
-    if(tab==='documents'&&!edit&&!file){setMsg('Selecciona el documento que vas a adjuntar.');return;}
-    if(kind==='study'&&file&&!details['Tipo de estudio']){setMsg('Selecciona el tipo de estudio o documento.');return;}
+    if(kind==='study'&&files.length&&!details['Tipo de estudio']){setMsg('Selecciona el tipo de estudio.');return;}
+    if(files.length>10){setMsg('Selecciona hasta diez archivos por operación.');return;}
+    if(files.some(f=>!f.size||f.size>52428800||!['application/pdf','image/png','image/jpeg','application/dicom'].includes(fileMime(f)))){setMsg('Cada archivo debe ser PDF, PNG, JPEG o DICOM, de 1 byte a 50 MB.');return;}
     setBusy(true); setMsg('');
-    let uploaded: string | null = null;
+    const uploaded:Omit<Attachment,'id'|'event_id'|'member_id'>[]=[];
     let persisted = false;
+    let saveAttempted=false;
+    let dbRejected=false;
     try {
-      if (file) {
-        const mime = fileMime(file);
-        if (file.size > 52428800 || !['application/pdf', 'image/png', 'image/jpeg', 'application/dicom'].includes(mime)) {
-          throw new Error('Adjunta PDF, PNG, JPEG o DICOM sin compresión, de máximo 50 MB.');
-        }
-        uploaded = mid + '/' + crypto.randomUUID() + '.' + fileExtension(file);
-        const put = await db.storage.from('mf-clinical').upload(uploaded,file,{contentType:mime,upsert:false});
-        if (put.error) throw put.error;
+      for(const file of files){
+        const path=mid+'/'+crypto.randomUUID()+'.'+fileExtension(file), mime=fileMime(file);
+        const put=await db.storage.from('mf-clinical').upload(path,file,{contentType:mime,upsert:false});
+        if(put.error)throw put.error;
+        uploaded.push({file_path:path,original_name:file.name.slice(0,255),mime_type:mime,size_bytes:file.size});
       }
-      const payload = {
-        title: title.trim(), event_at: new Date(date).toISOString(), details: file?{...details,'Archivo original':file.name.slice(0,200)}:details,
-        linked_event: link || null,
-        file_path: uploaded || (edit ? rows.find((r) => r.id === edit)?.file_path : null) || null,
-      };
-      const result = edit
-        ? await db.from('mf_clinical_events').update(payload).eq('id', edit).eq('member_id', mid).select().single()
-        : await db.from('mf_clinical_events').insert({ ...payload, member_id: mid, kind }).select().single();
-      if (result.error) throw result.error;
-      persisted = true;
+      saveAttempted=true;
+      const result=await db.rpc('mf_save_event_v81',{
+        p_id:edit||null,p_member_id:mid,p_kind:kind,p_title:title.trim(),p_event_at:new Date(date).toISOString(),
+        p_details:details,p_linked_event:link||null,p_files:uploaded
+      });
+      if(result.error){dbRejected=/^[0-9A-Z]{5}$/.test(result.error.code||'');throw result.error;}
+      const eventId=result.data as string;
+      persisted=true;
 
+      const previous=rows.find(r=>r.id===edit);
+      const pending=reminders.filter(r=>r.event_id===edit&&!r.done).sort((a,b)=>a.due_at.localeCompare(b.due_at));
+      const priorSchedule=pending[0]?new Date(new Date(pending[0].due_at).getTime()-new Date(pending[0].due_at).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
+      const priorInterval=pending.length>1?Math.max(1,Math.min(168,Math.round((new Date(pending[1].due_at).getTime()-new Date(pending[0].due_at).getTime())/3600000))):8;
+      const changedSchedule=kind==='prescription'&&(schedule!==priorSchedule||count!==Math.max(1,pending.length)||interval!==priorInterval);
+      const changedDate=previous?Math.abs(new Date(previous.event_at).getTime()-new Date(date).getTime())>=60000:true;
+      const changedStatus=(previous?.details?.Estado||'')!==(details.Estado||'');
+      if(['appointment','prescription'].includes(kind)&&(!edit||changedDate||changedStatus||changedSchedule)){
       const { data: auth, error: authError } = await db.auth.getUser();
       if (authError || !auth.user) throw authError || new Error('No se pudo identificar la cuenta para los recordatorios.');
       if (edit) {
-        const removed = await db.from('mf_reminders').delete().eq('event_id', result.data.id).eq('done', false);
+        const removed = await db.from('mf_reminders').delete().eq('event_id', eventId).eq('done', false);
         if (removed.error) throw new Error('Registro guardado, pero no se pudieron actualizar los recordatorios: ' + removed.error.message);
       }
       const status = (details.Estado || '').toLocaleLowerCase('es');
@@ -241,56 +255,61 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
       }
       if (times.length) {
         const inserted = await db.from('mf_reminders').insert(times.map((due) => ({
-          member_id: mid, event_id: result.data.id,
+          member_id: mid, event_id: eventId,
           label: kind === 'appointment' ? 'Recordatorio de cita' : 'Recordatorio de toma',
           due_at: due.toISOString(), created_by: auth.user!.id,
         })));
         if (inserted.error) throw new Error('Registro guardado, pero falló la programación de avisos: ' + inserted.error.message);
       }
+      }
       reset(); await refresh(); if(onChanged)await onChanged(); setMsg('Registro guardado en Supabase.');
     } catch (error) {
-      if (uploaded && !persisted) await db.storage.from('mf-clinical').remove([uploaded]);
+      if(uploaded.length&&!persisted&&(!saveAttempted||dbRejected))await db.storage.from('mf-clinical').remove(uploaded.map(f=>f.file_path));
+      if(persisted){reset();await refresh().catch(()=>{});if(onChanged)await onChanged().catch(()=>{});}
       fail(error);
     } finally { setBusy(false); }
   }
 
-  async function openFile(row: EventRow) {
-    if (!row.file_path) return;
+  function associated(row:EventRow):Attachment[]{
+    const related=attachments.filter(f=>f.event_id===row.id);
+    if(row.file_path&&!related.some(f=>f.file_path===row.file_path))related.push({id:row.id,event_id:row.id,member_id:row.member_id,file_path:row.file_path,original_name:row.details?.['Archivo original']||row.file_path.split('/').pop()||'Archivo',mime_type:'',size_bytes:null});
+    return related;
+  }
+  async function openFile(row: EventRow, f:Attachment) {
     try {
-      await logAction('VIEW_STUDY', row.id);
-      const signed = await db.storage.from('mf-clinical').createSignedUrl(row.file_path, 120);
+      await logAction('VIEW_STUDY', row.id,row.member_id);
+      const signed = await db.storage.from('mf-clinical').createSignedUrl(f.file_path, 120);
       if (signed.error) throw signed.error;
-      if (/\.dcm$/i.test(row.file_path)) {
+      if (/\.dcm$/i.test(f.file_path)||f.mime_type==='application/dicom') {
         const response = await fetch(signed.data.signedUrl);
         if (!response.ok) throw new Error('No se pudo descargar el DICOM temporal.');
         const dicom = decodeDicom(await response.arrayBuffer());
-        setPreview({ url: signed.data.signedUrl, kind: 'dicom', dicom });
-      } else {
-        setPreview({ url: signed.data.signedUrl, kind: row.file_path.endsWith('.pdf') ? 'pdf' : 'image' });
+        if(mounted.current&&current.current===row.member_id)setPreview({ url: signed.data.signedUrl, kind: 'dicom', dicom });
+      } else if(mounted.current&&current.current===row.member_id) {
+        setPreview({ url: signed.data.signedUrl, kind: f.mime_type==='application/pdf'||/\.pdf$/i.test(f.file_path) ? 'pdf' : 'image' });
       }
       setZoom(1); setContrast(100);
     } catch (error) { fail(error); }
   }
-
-  async function downloadFile(row:EventRow){
-    if(!row.file_path)return;
+  async function downloadFile(row:EventRow,f:Attachment){
     try{
-      await logAction('VIEW_STUDY',row.id);
-      const r=await db.storage.from('mf-clinical').download(row.file_path);
+      await logAction('VIEW_STUDY',row.id,row.member_id);
+      const r=await db.storage.from('mf-clinical').download(f.file_path);
       if(r.error)throw r.error;
-      const url=URL.createObjectURL(r.data);
-      const a=document.createElement('a');a.href=url;a.download=(row.title.replace(/[^a-zA-Z0-9áéíóúñ _-]/gi,'_').slice(0,80)||'documento')+'.'+row.file_path.split('.').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      if(mounted.current&&current.current===row.member_id)saveBlob(safeName(f.original_name),r.data);
     }catch(e){fail(e);}
   }
-
-  async function share(row: EventRow) {
-    if (!row.file_path) return;
+  async function share(row: EventRow,f:Attachment) {
     try {
-      const signed = await db.storage.from('mf-clinical').createSignedUrl(row.file_path, 600);
+      const signed = await db.storage.from('mf-clinical').createSignedUrl(f.file_path, 600);
       if (signed.error) throw signed.error;
-      await logAction('SHARE_STUDY', row.id);
-      setShared(await makeShare(signed.data.signedUrl));
+      await logAction('SHARE_STUDY', row.id,row.member_id);
+      if(mounted.current&&current.current===row.member_id)setShared(await makeShare(signed.data.signedUrl));
     } catch (error) { fail(error); }
+  }
+  function attachmentList(row:EventRow){
+    const a=associated(row);
+    return a.length?<div className="mf-attachments">{a.map(f=><div key={f.id} className="mf-attachment"><div><strong>{f.original_name}</strong><small>{f.mime_type==='application/dicom'?'DICOM':f.file_path.split('.').pop()?.toUpperCase()}{f.size_bytes?' · '+(f.size_bytes/1048576).toFixed(2)+' MB':''}</small></div><div className="mf-inline-actions"><button type="button" onClick={()=>void openFile(row,f)}>Ver</button><button type="button" onClick={()=>void downloadFile(row,f)}>Descargar</button>{canEdit&&<button type="button" onClick={()=>void share(row,f)}>Compartir 10 min</button>}</div></div>)}</div>:<small>Sin archivos adjuntos.</small>;
   }
 
   async function assignCaregiver() {
@@ -309,14 +328,43 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
     setCaregiver('');
   }
 
-  const filtered = (loadedMid===mid ? rows : []).filter((row) =>
-    (tab === 'timeline' || tab === 'reports' || (tab==='documents'&&Boolean(row.file_path)&&(!documentFilter||(row.details?.['Tipo de estudio']||kinds[row.kind])===documentFilter)) || row.kind === tab) &&
-    (!from || row.event_at >= new Date(from).toISOString()) &&
-    (!to || row.event_at < new Date(to + 'T23:59:59.999').toISOString())
-  );
+  const inPeriod=(row:EventRow)=>(!from||row.event_at>=new Date(from).toISOString())&&(!to||row.event_at<new Date(to+'T23:59:59.999').toISOString());
+  const filtered=(loadedMid===mid?rows:[]).filter(row=>(tab==='timeline'||tab==='reports'||row.kind===tab||(tab==='alerts'&&row.kind==='reminder_note'))&&inPeriod(row));
+  const selectedRows=(complete:boolean)=>complete?rows:rows.filter(inPeriod);
+  const detailText=(row:EventRow)=>Object.entries(row.details||{}).map(([k,v])=>k+': '+v).join('\n')+(row.linked_event?'\nVinculado: '+(rows.find(r=>r.id===row.linked_event)?.title||'Registro relacionado'):'');
+  async function exportBundle(complete:boolean){
+    if(!profile||loadedMid!==mid||exporting)return;
+    if(!complete&&from&&to&&from>to){setMsg('La fecha Desde no puede ser posterior a Hasta.');return;}
+    const target=mid,p=profile,rs=selectedRows(complete),rem=complete?reminders:reminders.filter(r=>rs.some(e=>e.id===r.event_id));
+    const entries=rs.flatMap(row=>associated(row).map(f=>({row,f})));
+    if(entries.length>999||entries.reduce((n,x)=>n+(x.f.size_bytes||0),0)>200*1024*1024){setMsg('El expediente supera 200 MB o 999 adjuntos. Selecciona un período menor.');return;}
+    setExporting(true);setMsg('Preparando historial y archivos originales…');
+    try{
+      await logAction('EXPORT_HISTORY',null,target);
+      const names=new Map(entries.map(({row,f})=>[f.id,'Archivos/'+safeName(kinds[row.kind])+'/'+row.id.slice(0,8)+'-'+f.id.slice(0,8)+'-'+safeName(f.original_name)]));
+      const pdf=makeTablePdf(p.full_name,[
+        {title:'Datos del paciente',headers:['Campo','Información'],widths:[1,2],rows:[['Nombre',p.full_name],['Parentesco',p.relationship],['Fecha de nacimiento',p.birth_date],['Grupo sanguíneo',p.blood_type],['Sexo biológico',p.biological_sex],['Donante',p.organ_donor],['Identificación',p.identification_number],['Contacto de emergencia',p.emergency_contact],['Estado',p.active?'Activo':'Inactivo']]},
+        {title:'Registros clínicos ('+rs.length+')',headers:['Fecha','Tipo / título','Detalles','Archivos del ZIP'],widths:[1,1.4,2,1.5],rows:rs.map(row=>[new Date(row.event_at).toLocaleString('es-EC'),kinds[row.kind]+' · '+row.title,detailText(row),associated(row).map(f=>names.get(f.id)||f.original_name).join('\n')])},
+        {title:'Recordatorios',headers:['Fecha','Descripción','Estado'],widths:[1,2,1],rows:rem.map(r=>[new Date(r.due_at).toLocaleString('es-EC'),r.label,r.done?'Realizado':'Pendiente'])},
+      ]);
+      const archive:{name:string;blob:Blob}[]=[{name:'Historial_clinico.pdf',blob:pdf}];let total=pdf.size;
+      for(let i=0;i<entries.length;i++){
+        if(!mounted.current||current.current!==target)throw new Error('La ficha cambió. Vuelve a iniciar la exportación.');
+        const {row,f}=entries[i];setMsg('Descargando archivo '+(i+1)+' de '+entries.length+'…');
+        await logAction('VIEW_STUDY',row.id,target);
+        const response=await db.storage.from('mf-clinical').download(f.file_path);
+        if(response.error)throw new Error('No se pudo descargar '+f.original_name+': '+response.error.message+'. No se generó un ZIP incompleto.');
+        total+=response.data.size;if(total>200*1024*1024)throw new Error('El expediente supera 200 MB. Selecciona un período menor.');
+        archive.push({name:names.get(f.id)!,blob:response.data});
+      }
+      const zip=await makeZip(archive);
+      if(mounted.current&&current.current===target){saveBlob('MedFamily_'+safeName(p.full_name)+'_historial.zip',zip);setMsg('Exportación completa: PDF y '+entries.length+' archivos originales.');}
+    }catch(e){if(mounted.current)fail(e);}finally{if(mounted.current)setExporting(false);}
+  }
 
   async function printReport(emergency: boolean, complete = false) {
     if (!profile || loadedMid!==mid) return;
+    if(!emergency&&!complete&&from&&to&&from>to){setMsg('La fecha Desde no puede ser posterior a Hasta.');return;}
     await logAction(emergency ? 'EXPORT_EMERGENCY' : 'EXPORT_HISTORY');
     if(current.current!==mid)return;
     const root = document.createElement('section');
@@ -377,26 +425,50 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
         if(!items.length){const td=body.insertRow().insertCell();td.colSpan=headers.length;td.textContent='Sin registros.';}
         root.append(t);
       };
-      const selectedRows=complete?rows:filtered;
+      const selected=selectedRows(complete);
       append('p',complete?'Historial completo · sin filtros':'Historial del período seleccionado');
       table('Datos del paciente',['Campo','Información'],[
         ['Nombre',profile.full_name],['Parentesco',profile.relationship],['Fecha de nacimiento',profile.birth_date],
         ['Sexo biológico',profile.biological_sex],['Grupo sanguíneo',profile.blood_type],['Donante',profile.organ_donor],
         ['Identificación',profile.identification_number],['Contacto de emergencia',profile.emergency_contact],['Estado',profile.active?'Activo':'Inactivo']
       ]);
-      table('Registros clínicos ('+selectedRows.length+')',['Fecha','Categoría y título','Detalle clínico','Documento'],selectedRows.map(row=>[
+      table('Registros clínicos ('+selected.length+')',['Fecha','Categoría y título','Detalle clínico','Documento'],selected.map(row=>[
         new Date(row.event_at).toLocaleString(),kinds[row.kind]+' — '+row.title,
         Object.entries(row.details||{}).map(([k,v])=>k+': '+v).join('\n')+(row.linked_event?'\nVinculado: '+(rows.find(r=>r.id===row.linked_event)?.title||'Registro relacionado'):''),
-        row.file_path?'Adjunto · '+(row.file_path.split('/').pop()||'Archivo'):'Sin adjunto'
+        associated(row).map(f=>f.original_name).join('\n')||'Sin adjunto'
       ]));
-      table('Recordatorios',['Fecha','Descripción','Estado'],(complete?reminders:reminders.filter(r=>selectedRows.some(e=>e.id===r.event_id))).map(r=>[new Date(r.due_at).toLocaleString(),r.label,r.done?'Realizado':'Pendiente']));
-      append('p','Documento confidencial. Los archivos adjuntos se enumeran; sus contenidos se descargan individualmente desde MedFamily.','mf-print-meta');
+      table('Recordatorios',['Fecha','Descripción','Estado'],(complete?reminders:reminders.filter(r=>selected.some(e=>e.id===r.event_id))).map(r=>[new Date(r.due_at).toLocaleString(),r.label,r.done?'Realizado':'Pendiente']));
+      append('p','Documento confidencial. Usa la exportación ZIP para incluir el PDF y todos los archivos originales.','mf-print-meta');
     }
     document.body.append(root);
     window.print();
     root.remove();
   }
 
+  const formRef=useRef<HTMLFormElement>(null);
+  function startEdit(row:EventRow){
+              setEdit(row.id); setKind(row.kind); setTitle(row.title); setFiles([]); setFileReset(n=>n+1);
+              const eventDate = new Date(row.event_at);
+              setDate(new Date(eventDate.getTime() - eventDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+              setDetails(row.details || {}); setLink(row.linked_event || '');setSchedule('');setCount(1);setIntervalHours(8);
+              const pendingReminders = reminders.filter((item) => item.event_id === row.id && !item.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
+              if (row.kind === 'prescription') {
+                setCount(Math.max(1, pendingReminders.length));
+                if (pendingReminders[0]) setSchedule(new Date(new Date(pendingReminders[0].due_at).getTime() - new Date(pendingReminders[0].due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+                if (pendingReminders.length > 1) {
+                  const hours = Math.round((new Date(pendingReminders[1].due_at).getTime() - new Date(pendingReminders[0].due_at).getTime()) / 3600000);
+                  setIntervalHours(Math.max(1, Math.min(168, hours)));
+                }
+              }
+
+    setTab(row.kind==='report'?'reports':row.kind==='reminder_note'?'alerts':row.kind);
+    requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
+  }
+  function addReminderEvidence(r:Reminder){
+    reset();setTab('alerts');setKind('reminder_note');setTitle('Comprobante · '+r.label);setLink(r.event_id);
+    setDetails({'Recordatorio':r.label,'Fecha programada':new Date(r.due_at).toLocaleString('es-EC')});
+    requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
+  }
   return (
     <section className="mf-clinical">
       <header>
@@ -406,25 +478,24 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
       {msg && <div role="status" aria-live="polite" className="mf-help-note">{msg}</div>}
 
       {!readonly && <label>Integrante
-        <select value={mid} onChange={(event) => {setLoadedMid('');setMid(event.target.value);}}>
+        <select disabled={busy||exporting} value={mid} onChange={(event) => {setLoadedMid('');setMid(event.target.value);}}>
           {!profiles.length && <option value="">Sin ficha autorizada</option>}
           {profiles.map((item) => <option key={item.id} value={item.id}>{item.full_name}{item.active?'':' (inactivo)'}</option>)}
         </select>
       </label>}
 
-      {!readonly&&!mid&&<p className="mf-help-note">No tienes una ficha clínica autorizada en esta familia. El líder debe vincular tu cuenta a tu ficha.</p>}
+      {!readonly&&!mid&&<p className="mf-help-note">{canEdit?'Agrega un integrante en la familia seleccionada para comenzar su expediente.':'No tienes una ficha clínica autorizada. Solicita que vinculen tu cuenta a tu ficha.'}</p>}
       {!readonly && mid && <>
-        {profile && <div className="mf-patient-summary"><div><span>Paciente seleccionado</span><h2>{profile.full_name}</h2><p>{profile.relationship||'Integrante'} · Grupo sanguíneo {profile.blood_type||'—'}</p></div><div className="mf-patient-metrics"><div><b>{loadedMid===mid?rows.length:'…'}</b><small>Registros</small></div><div><b>{loadedMid===mid?rows.filter(r=>r.file_path).length:'…'}</b><small>Documentos</small></div><div><b>{loadedMid===mid?reminders.filter(r=>!r.done).length:'…'}</b><small>Recordatorios</small></div></div><button className="mf-primary" disabled={loadedMid!==mid} onClick={()=>void printReport(false,true).catch(fail)}>Exportar historial completo PDF</button></div>}
+        {profile && <div className="mf-patient-summary"><div><span>Paciente seleccionado</span><h2>{profile.full_name}</h2><p>{profile.relationship||'Integrante'} · Grupo sanguíneo {profile.blood_type||'—'}</p></div><div className="mf-patient-metrics"><div><b>{loadedMid===mid?rows.length:'…'}</b><small>Registros</small></div><div><b>{loadedMid===mid?rows.reduce((n,r)=>n+associated(r).length,0):'…'}</b><small>Documentos</small></div><div><b>{loadedMid===mid?reminders.filter(r=>!r.done).length:'…'}</b><small>Recordatorios</small></div></div><div className="mf-inline-actions"><button className="mf-primary" disabled={loadedMid!==mid||busy||exporting} onClick={()=>void exportBundle(true)}>{exporting?'Exportando…':'Exportar historial + archivos (ZIP)'}</button><button disabled={loadedMid!==mid||busy||exporting} onClick={()=>void printReport(false,true).catch(fail)}>Solo PDF</button></div></div>}
 
         <nav aria-label="Secciones clínicas">
-          {([['timeline', 'Línea de tiempo'], ...Object.entries(kinds), ['documents','Documentos adjuntos'], ['reports', 'Reportes'], ['alerts', 'Recordatorios'], ...((role === 'admin'||globalRead) ? [['audit', 'Auditoría']] : [])] as [string, string][]).map(([key, label]) => (
-            <button type="button" key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => { setTab(key); reset(); if (key in kinds) setKind(key as EventKind); if(key==='documents')setKind('study'); }}>
+          {([['timeline', 'Línea de tiempo'], ...Object.entries(kinds).filter(([k])=>!['report','reminder_note'].includes(k)), ['reports', 'Reportes'], ['alerts', 'Recordatorios'], ...((role === 'admin'||globalRead) ? [['audit', 'Auditoría']] : [])] as [string, string][]).map(([key, label]) => (
+            <button type="button" key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} disabled={busy||exporting} onClick={() => { setTab(key); reset(); setKind(key==='reports'?'report':key==='alerts'?'reminder_note':key in kinds?key as EventKind:'diagnosis'); }}>
               {label}
             </button>
           ))}
         </nav>
 
-        {tab==='documents'&&<div className="mf-doc-toolbar"><div><h3>Documentos hospitalarios</h3><p>Ecografías, imágenes, informes, certificados y otros archivos. Cada documento pertenece únicamente al paciente seleccionado.</p></div><label>Filtrar tipo<select value={documentFilter} onChange={e=>setDocumentFilter(e.target.value)}><option value="">Todos los documentos</option>{[...new Set(rows.filter(r=>r.file_path).map(r=>r.details?.['Tipo de estudio']||kinds[r.kind]))].map(v=><option key={v}>{v}</option>)}</select></label></div>}
         {canEdit && <details>
           <summary>Asignar o retirar un cuidador de esta ficha</summary>
           <label>Cuenta cuidadora activa<select value={caregiver} onChange={event=>setCaregiver(event.target.value)}><option value="">Selecciona un cuidador</option>{caregiverOptions.map(a=><option key={a.user_id} value={a.user_id}>{a.username} · {a.code}</option>)}</select></label>
@@ -432,10 +503,10 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
           <button type="button" onClick={() => revokeCaregiver().catch(fail)}>Revocar</button>
         </details>}
 
-        {canEdit && !['alerts', 'reports', 'audit'].includes(tab) && <form onSubmit={save}>
-          <h3>{edit ? 'Editar registro' : tab==='documents'?'Adjuntar nuevo documento':'Nuevo registro clínico'}</h3>
+        {canEdit && tab!=='audit' && <form ref={formRef} onSubmit={save}>
+          <h3>{edit?'Editar registro y adjuntar archivos':tab==='reports'?'Nuevo reporte clínico':tab==='alerts'?'Adjuntar comprobante de recordatorio':'Nuevo registro clínico'}</h3>
           <div className="mf-clinic-grid">
-            <label>Tipo<select disabled={Boolean(edit)} value={kind} onChange={(event) => { setKind(event.target.value as EventKind); setDetails({}); setFile(null); setFileReset(n=>n+1); }}>
+            <label>Tipo<select disabled={Boolean(edit)||tab!=='timeline'||busy||exporting} value={kind} onChange={(event) => { setKind(event.target.value as EventKind); setDetails({}); setFiles([]); setFileReset(n=>n+1); }}>
               {Object.entries(kinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
             <label>Título<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
@@ -446,12 +517,10 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
                 {(kind === 'prescription' ? ['Activo', 'Completado', 'Suspendido', 'Crónico/permanente'] : ['Programada', 'Concluida', 'Cancelada']).map((value) => <option key={value}>{value}</option>)}
               </select> : <input value={details[field] || ''} onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />}
             </label>)}
-            {<label>Adjuntar documento hospitalario · PDF, PNG, JPEG o DICOM (máximo 50 MB)
-              <input key={fileReset} type="file" accept="application/pdf,image/png,image/jpeg,application/dicom,.dcm,.dicom" onChange={(event) => setFile(event.target.files?.[0] || null)} />
-            </label>}
-            {kind === 'appointment' && <label>Vincular resultado
+            <div className="mf-upload"><label>Adjuntar archivos a {kinds[kind].toLowerCase()}<input key={fileReset} type="file" multiple accept="application/pdf,image/png,image/jpeg,application/dicom,.pdf,.png,.jpg,.jpeg,.dcm,.dicom" disabled={busy||exporting} onChange={event=>setFiles(Array.from(event.target.files||[]))}/></label><small>Hasta 10 archivos por operación, 50 MB por archivo. Los archivos previos se conservan.</small>{files.length>0&&<ul>{files.map((f,i)=><li key={i}>{f.name} · {(f.size/1048576).toFixed(2)} MB</li>)}</ul>}{edit&&rows.some(r=>r.id===edit&&associated(r).length>0)&&<p>Ya existen archivos guardados en este registro.</p>}</div>
+            {(kind === 'appointment'||kind==='reminder_note'||kind==='report') && <label>Vincular registro relacionado
               <select value={link} onChange={(event) => setLink(event.target.value)}><option value="">Sin vínculo</option>
-                {rows.filter((row) => ['study', 'diagnosis', 'prescription'].includes(row.kind)).map((row) => <option key={row.id} value={row.id}>{row.title}</option>)}
+                {rows.filter((row) => ['study', 'diagnosis', 'prescription','appointment','allergy','history','surgery'].includes(row.kind)&&row.id!==edit).map((row) => <option key={row.id} value={row.id}>{row.title}</option>)}
               </select>
             </label>}
             {kind === 'prescription' && <>
@@ -460,15 +529,15 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
               <label>Intervalo en horas<input type="number" min={1} max={168} value={interval} onChange={(event) => setIntervalHours(Number(event.target.value))} /></label>
             </>}
           </div>
-          <button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar registro'}</button>
-          <button type="button" onClick={reset}>Limpiar</button>
+          <button type="submit" disabled={busy||exporting||loadedMid!==mid}>{busy ? 'Guardando…' : 'Guardar registro'}</button>
+          <button type="button" disabled={busy||exporting} onClick={reset}>Limpiar</button>
         </form>}
 
         {tab === 'reports' && <div className="mf-clinic-panel">
           <h3>Exportar información clínica</h3>
           <label>Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
           <label>Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
-          <button type="button" disabled={loadedMid!==mid} onClick={() => void printReport(false).catch(fail)}>Exportar período a PDF</button>
+          <button type="button" className="mf-primary" disabled={loadedMid!==mid||exporting||busy} onClick={()=>void exportBundle(false)}>Exportar período + archivos (ZIP)</button><button type="button" disabled={loadedMid!==mid||exporting||busy} onClick={() => void printReport(false).catch(fail)}>Solo PDF del período</button>
           <button type="button" disabled={loadedMid!==mid} onClick={() => void printReport(true).catch(fail)}>Ficha de emergencia (una página)</button>
         </div>}
 
@@ -478,34 +547,15 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
           {!audit.length && <p>No hay actividad registrada todavía. Aplica la migración 04 para habilitar auditoría ampliada.</p>}
         </div>}
 
-        {tab==='reports'&&<div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Registro</th><th>Detalle</th><th>Archivo</th></tr></thead><tbody>{filtered.map(r=><tr key={r.id}><td>{new Date(r.event_at).toLocaleDateString()}</td><td>{kinds[r.kind]}</td><td>{r.title}</td><td>{Object.entries(r.details||{}).map(([k,v])=><div key={k}><b>{k}:</b> {v}</div>)}</td><td>{r.file_path?<div className="mf-inline-actions"><button onClick={()=>void openFile(r).catch(fail)}>Ver archivo</button><button onClick={()=>void downloadFile(r)}>Descargar</button></div>:'—'}</td></tr>)}</tbody></table></div>}
-        {tab !== 'reports' && tab !== 'alerts' && tab !== 'audit' && <div className="mf-clinic-list">
+        {tab==='reports'&&<div className="mf-id-table-wrap"><table className="mf-id-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Registro</th><th>Detalle</th><th>Archivo</th></tr></thead><tbody>{filtered.map(r=><tr key={r.id}><td>{new Date(r.event_at).toLocaleDateString()}</td><td>{kinds[r.kind]}</td><td>{r.title}</td><td>{Object.entries(r.details||{}).map(([k,v])=><div key={k}><b>{k}:</b> {v}</div>)}</td><td>{attachmentList(r)}{canEdit&&<button type="button" disabled={busy||exporting} onClick={()=>startEdit(r)}>Editar / añadir archivos</button>}</td></tr>)}</tbody></table></div>}
+        {tab !== 'reports' && tab !== 'audit' && <div className="mf-clinic-list">{tab==='alerts'&&<h3>Comprobantes y documentos de recordatorios</h3>}
           {filtered.map((row) => <article key={row.id}>
             <small>{kinds[row.kind]} · {new Date(row.event_at).toLocaleString()}</small>
             <h3>{row.title}</h3>
             <dl>{Object.entries(row.details || {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}</dl>
             {row.linked_event && <p>Vinculado: {rows.find((item) => item.id === row.linked_event)?.title || 'Registro relacionado'}</p>}
-            {canEdit && <button type="button" onClick={() => {
-              setEdit(row.id); setKind(row.kind); setTitle(row.title); setFile(null); setFileReset(n=>n+1);
-              const eventDate = new Date(row.event_at);
-              setDate(new Date(eventDate.getTime() - eventDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-              setDetails(row.details || {}); setLink(row.linked_event || '');
-              const pendingReminders = reminders.filter((item) => item.event_id === row.id && !item.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
-              if (row.kind === 'prescription') {
-                setCount(Math.max(1, pendingReminders.length));
-                if (pendingReminders[0]) setSchedule(new Date(new Date(pendingReminders[0].due_at).getTime() - new Date(pendingReminders[0].due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-                if (pendingReminders.length > 1) {
-                  const hours = Math.round((new Date(pendingReminders[1].due_at).getTime() - new Date(pendingReminders[0].due_at).getTime()) / 3600000);
-                  setIntervalHours(Math.max(1, Math.min(168, hours)));
-                }
-              }
-              setTab(row.kind); window.scrollTo(0, 0);
-            }}>Editar</button>}
-            {row.file_path && <>
-              <button type="button" onClick={() => openFile(row).catch(fail)}>Ver documento</button>
-              <button type="button" onClick={()=>void downloadFile(row)}>Descargar original</button>
-              {canEdit&&<button type="button" onClick={() => share(row).catch(fail)}>Compartir 10 min</button>}
-            </>}
+            {canEdit&&<button type="button" disabled={busy||exporting} onClick={()=>startEdit(row)}>Editar o añadir archivos</button>}
+            {attachmentList(row)}
             {row.kind === 'appointment' && <button type="button" onClick={() => download('cita.ics', [
               'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MedFamily//ES', 'BEGIN:VEVENT',
               'UID:' + row.id + '@medfamily', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d{3}/g, ''),
@@ -531,6 +581,7 @@ export default function Clinical({ familyId, role, auditNames, profileVersion, o
           <h3>{reminder.label}</h3>
           <p>{new Date(reminder.due_at).toLocaleString()} · {reminder.done ? 'Realizado' : new Date(reminder.due_at) < new Date() ? 'Vencido' : 'Programado'}</p>
           {readonly && <small>Ficha asignada por el líder</small>}
+          {canEdit&&<button type="button" disabled={busy||exporting} onClick={()=>addReminderEvidence(reminder)}>Adjuntar comprobante</button>}
           {canEdit && !reminder.done && <button type="button" onClick={async () => {
             const result = await db.from('mf_reminders').update({ done: true }).eq('id', reminder.id);
             if (result.error) fail(result.error); else refresh().catch(fail);

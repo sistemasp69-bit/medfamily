@@ -172,8 +172,6 @@ function App() {
   const [family, setFamily] =
     useState<Family | null>(null);
 
-  const [newGroup, setNewGroup] =
-    useState('');
 
   // -------------------------------------------------
   // INTEGRANTES
@@ -211,7 +209,6 @@ function App() {
   const recovering = useRef(new URLSearchParams(location.hash.slice(1)).get('type')==='recovery');
 
   const ownedFamilies = families.filter(f=>f.owner_id===user?.id);
-  const canCreateFamily = identity?.account_kind==='leader' && ownedFamilies.length===0;
   const wantsLeader = user?.user_metadata?.mf_admin_requested===true;
 
   const isFamilyAdmin = Boolean(
@@ -509,6 +506,33 @@ function App() {
     }
   }
 
+  // Cambios de nombres visibles en sesiones abiertas, sin reiniciar el formulario activo.
+  useEffect(()=>{
+    if(!supabase||!user||mode!=='dashboard'||identity?.is_global_admin)return;
+    const client=supabase, uid=user.id, selectedId=family?.id;
+    let live=true;let running=false;
+    async function syncNames(){
+      if(!live||running)return;running=true;
+      try{
+        const groups=await allRows<Family>(()=>client.from('families').select('id,name,owner_id').order('created_at').order('id'));
+        if(!live)return;
+        setFamilies(groups);
+        if(groups.some(g=>g.owner_id===uid)&&identity?.account_kind==='member'){const next=await rpc('mf_sync_identity') as Identity;if(live)setIdentity(next);}
+        if(!live)return;
+        const current=groups.find(g=>g.id===selectedId);
+        if(current)setFamily(prev=>prev?.id===current.id?current:prev);
+        else if(selectedId){memberRequest.current+=1;setFamily(null);setMembers([]);setRoster([]);}
+        else if(groups.length){
+          const next=groups[0];setFamily(prev=>prev||next);await loadMembers(next,uid);
+        }
+      }catch{/* El botón de actualización y el inicio de sesión siguen disponibles. */}
+      finally{running=false;}
+    }
+    const timer=window.setInterval(()=>void syncNames(),15000);
+    const onFocus=()=>void syncNames();window.addEventListener('focus',onFocus);
+    return()=>{live=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);};
+  },[mode,user?.id,identity?.is_global_admin,identity?.account_kind,family?.id]);
+
   useEffect(()=>{
     if(mode!=='dashboard'||!identity?.is_local_admin)return;
     let alive=true;
@@ -686,64 +710,6 @@ function App() {
   // =================================================
   // RF-02: CREAR GRUPO
   // =================================================
-
-  async function createGroup(
-    event: React.FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
-
-    const client = supabase;
-
-    if (!client || !user) return;
-    if (identity?.account_kind !== 'leader') {setError('Solicita un código de seguridad al administrador general.');return;}
-    if (ownedFamilies.length>0) {setError('Ya tienes una familia. Añade integrantes en tu familia existente.');return;}
-
-    const name = newGroup.trim();
-
-    if (
-      name.length < 2 ||
-      name.length > 100
-    ) {
-      setError(
-        'El nombre debe tener de 2 a 100 caracteres.'
-      );
-
-      return;
-    }
-
-    await run(async () => {
-      const {
-        data,
-        error: saveError,
-      } = await client
-        .from('families')
-        .insert({
-          owner_id: user.id,
-          name,
-        })
-        .select(
-          'id,name,owner_id'
-        )
-        .single();
-
-      if (saveError) {
-        throw saveError;
-      }
-
-      setNewGroup('');
-
-      await loadAccess();
-
-      await loadFamilies(
-        user.id,
-        data.id
-      );
-
-      setNotice(
-        'Grupo creado correctamente.'
-      );
-    });
-  }
 
   // =================================================
   // SELECCIONAR GRUPO
@@ -1410,7 +1376,7 @@ function App() {
             <div className="mf-mini-groups">
               {families.length === 0 ? (
                 <p>
-                  Aún no tienes una familia disponible. {identity?.account_kind==='leader'?'Crea tu familia desde Mi familia.':'Solicita una invitación al líder o revisa Roles y permisos.'}
+                  Aún no tienes una familia disponible. {identity?.account_kind==='leader'?'Solicita a la administración global que te asigne una familia.':'Solicita una invitación al líder o revisa Roles y permisos.'}
                 </p>
               ) : (
                 families.map(
@@ -1537,7 +1503,7 @@ function App() {
               <h3>Mi familia y accesos</h3>
 
               <p>
-                Cada administrador familiar puede crear una sola familia. Las familias compartidas aparecen al aceptar una invitación.
+                La administración global crea las familias. Las familias compartidas aparecen al aceptar una invitación.
               </p>
             </div>
 
@@ -1600,21 +1566,15 @@ function App() {
               </b>
 
               <p>
-                {identity?.account_kind==='leader'?'Crea tu familia.':'Espera una invitación del administrador familiar.'}
+                {identity?.account_kind==='leader'?'Espera que la administración global te asigne una familia.':'Espera una invitación del administrador familiar.'}
               </p>
             </div>
           )}
         </section>
 
-        {canCreateFamily && <section className="mf-card">
-          <div className="mf-card-head"><div><h3>Crear mi familia</h3><p>Podrás crear una sola familia y añadir a sus integrantes desde Roles y permisos.</p></div></div>
-          <form className="mf-form" onSubmit={createGroup}>
-            <label>Nombre de la familia<input required minLength={2} maxLength={100} value={newGroup} placeholder="Ej. Familia Bermeo" onChange={event=>setNewGroup(event.target.value)}/></label>
-            <button type="submit" className="mf-primary" disabled={busy}>Crear mi familia</button>
-          </form>
-        </section>}
-        {ownedFamilies.length>0&&<section className="mf-card"><h3>Tu familia ya está creada</h3><p>No necesitas crear otra familia para añadir participantes. Selecciona la tuya y abre Roles y permisos.</p>
-          {ownedFamilies.length>1&&<p className="mf-help-note">Tienes {ownedFamilies.length} familias creadas antes de la nueva regla. Se conservan para proteger sus datos; no puedes crear más.</p>}
+        {ownedFamilies.length===0&&identity?.account_kind==='leader'&&<section className="mf-card"><h3>Asignación de familia</h3><p>La administración global crea las familias y asigna sus responsables. Solicita que te asignen tu familia.</p></section>}
+        {ownedFamilies.length>0&&<section className="mf-card"><h3>Tu familia ya está creada</h3><p>La administración global crea las familias. Selecciona la tuya y abre Roles y permisos.</p>
+          {ownedFamilies.length>1&&<p className="mf-help-note">Tienes {ownedFamilies.length} familias creadas antes de la nueva regla. Se conservan para proteger sus datos.</p>}
           <button type="button" className="mf-primary" onClick={()=>{void chooseGroup(ownedFamilies.find(f=>f.id===family?.id)||ownedFamilies[0]);setView('permissions');}}>Invitar a mi familia</button>
         </section>}
         {identity&&<LocalAdminRequest autoRequest={user?.user_metadata?.mf_local_admin_requested===true} onRefresh={routeSession}/>}
